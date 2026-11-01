@@ -1,3 +1,4 @@
+import { CheckpointYieldError } from "./checkpointYield";
 import { UnknownEffectOutcomeError } from "./worker";
 
 export type StepCheckpoint<Result> = {
@@ -12,6 +13,8 @@ export type VersionedStepCheckpoint<Result> = {
   value: StepCheckpoint<Result>;
 };
 export type CheckpointedStepsOptions<Step, Result> = {
+  /** Bound one worker attempt without stopping the immutable plan. */
+  maxStepsPerAttempt?: number;
   planKey: string;
   steps: readonly Step[];
   signal: AbortSignal;
@@ -37,6 +40,10 @@ export const runCheckpointedSteps = async <Step, Result>(
 ): Promise<StepCheckpoint<Result>> => {
   if (!options.planKey || options.steps.length === 0)
     throw new Error("A nonempty immutable step plan is required");
+  const maximum = options.maxStepsPerAttempt ?? options.steps.length;
+  if (!Number.isSafeInteger(maximum) || maximum < 1)
+    throw new Error("Invalid per-attempt step limit");
+  let executed = 0;
   const saved = await options.load();
   let revision = saved?.revision ?? 0;
   let checkpoint: StepCheckpoint<Result> = saved?.value ?? {
@@ -95,6 +102,7 @@ export const runCheckpointedSteps = async <Step, Result>(
       break;
     }
     options.signal.throwIfAborted();
+    if (executed >= maximum) throw new CheckpointYieldError();
     await persist({ ...checkpoint, inFlight: index });
     try {
       // Once the marker is durable, all errors are uncertain. Even an abort can
@@ -110,6 +118,7 @@ export const runCheckpointedSteps = async <Step, Result>(
         completed: [...checkpoint.completed, result],
         inFlight: null,
       });
+      executed++;
     } catch (cause) {
       throw new UnknownEffectOutcomeError(
         "Step result or metering could not be checkpointed; reconciliation required",

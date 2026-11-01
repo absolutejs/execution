@@ -1,3 +1,4 @@
+import { isCheckpointYieldError } from "./checkpointYield";
 import { Type } from "@sinclair/typebox";
 import { effectProviderReconciliationReferenceFromResult } from "./adapterExecution";
 import { UnknownEffectOutcomeError } from "./worker";
@@ -167,6 +168,27 @@ export const createExecutionQueueHandler =
       await store.finishAttempt(attemptId, "succeeded", now());
     } catch (error) {
       await stopRenewal();
+      if (
+        !signal.aborted &&
+        !providerReturned &&
+        isCheckpointYieldError(error)
+      ) {
+        let deferred = false;
+        let deferralCause: unknown;
+        try {
+          deferred = await store.defer(effectId, leaseOwner, now());
+        } catch (cause) {
+          deferralCause = cause;
+        }
+        if (deferred) {
+          await store.finishAttempt(attemptId, "deferred", now());
+          return;
+        }
+        error = new UnknownEffectOutcomeError(
+          "Checkpoint continuation could not be committed; reconciliation required",
+          { cause: deferralCause },
+        );
+      }
       const outcomeError = signal.aborted
         ? new UnknownEffectOutcomeError(
             "Execution interrupted; outcome requires reconciliation",

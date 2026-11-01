@@ -1,3 +1,4 @@
+import { isCheckpointYieldError } from "./checkpointYield";
 import type {
   EffectHandler,
   EffectProviderReconciliationReference,
@@ -72,6 +73,20 @@ export const createEffectWorker = ({
         );
       }
     } catch (caught) {
+      if (!providerReturned && isCheckpointYieldError(caught)) {
+        let deferred = false;
+        let deferralCause: unknown;
+        try {
+          deferred = await store.defer(effect.effectId, workerId, now());
+        } catch (cause) {
+          deferralCause = cause;
+        }
+        if (deferred) return effect.effectId;
+        caught = new UnknownEffectOutcomeError(
+          "Checkpoint continuation could not be committed; reconciliation required",
+          { cause: deferralCause },
+        );
+      }
       const error =
         providerReturned && !(caught instanceof UnknownEffectOutcomeError)
           ? new UnknownEffectOutcomeError(

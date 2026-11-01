@@ -219,6 +219,23 @@ export const createPostgresEffectStore = ({
           }
         : undefined;
     },
+    defer: async (effectId, workerId, now) => {
+      const result = await client.query<{ effect_id: string }>(
+        `WITH updated AS (
+          UPDATE ${ns}.effects SET status = 'pending', available_at = $3::bigint,
+            lease_owner = NULL, lease_expires_at = NULL, updated_at = $3::bigint,
+            data = (data - 'leaseOwner' - 'leaseExpiresAt' - 'error') || jsonb_build_object('status','pending','availableAt',$3::bigint,'updatedAt',$3::bigint)
+          WHERE effect_id = $1 AND lease_owner = $2 AND status = 'leased' AND lease_expires_at > $3::bigint
+          RETURNING effect_id, attempts
+        ), queued AS (
+          INSERT INTO ${ns}.effect_outbox (event_id, effect_id, created_at)
+          SELECT 'effect:' || effect_id || ':checkpoint:' || attempts, effect_id, $3::bigint FROM updated
+          RETURNING effect_id
+        ) SELECT effect_id FROM queued`,
+        [effectId, workerId, now],
+      );
+      return result.rows.length === 1;
+    },
     fail: (effectId, workerId, update, now) =>
       effectUpdate(effectId, workerId, update, update.status, now),
     finishAttempt: async (attemptId, outcome, now, error) => {

@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/execution",
-  "version": "0.14.11",
+  "version": "0.14.12",
   "description": "Crash-safe external effect execution for AI agents with a transactional outbox, queue integration, reconciliation, and compensation.",
   "type": "module",
   "license": "MIT",
@@ -51,6 +51,7 @@
     "@absolutejs/agent-runtime": "0.2.4",
     "@absolutejs/changelog": "^0.6.0",
     "@absolutejs/queue": "^0.8.0",
+    "@electric-sql/pglite": "0.3.16",
     "@types/bun": "^1.3.14",
     "drizzle-orm": "1.0.0-rc.4",
     "prettier": "3.5.3",

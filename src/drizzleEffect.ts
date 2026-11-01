@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { gt, and, asc, desc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import type { PgAsyncDatabase } from "drizzle-orm/pg-core";
 import { encodedJsonb, executionDrizzleSchema } from "./drizzleSchema";
 import type {
@@ -235,6 +235,47 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
       }),
     succeed: (effectId, workerId, result, now) =>
       updateLeased(effectId, workerId, { result, status: "succeeded" }, now),
+    defer: (effectId, workerId, now) =>
+      db.transaction(async (transaction) => {
+        const [row] = await transaction
+          .select()
+          .from(effects)
+          .where(
+            and(
+              eq(effects.effect_id, effectId),
+              eq(effects.lease_owner, workerId),
+              eq(effects.status, "leased"),
+              gt(effects.lease_expires_at, now),
+            ),
+          )
+          .for("update")
+          .limit(1);
+        if (!row) return false;
+        const { error, ...record } = withoutLease(effectRecord(row));
+        const next: EffectRecord = {
+          ...record,
+          status: "pending",
+          availableAt: now,
+          updatedAt: now,
+        };
+        await transaction
+          .update(effects)
+          .set({
+            data: encodedJsonb(next),
+            status: "pending",
+            available_at: now,
+            lease_owner: null,
+            lease_expires_at: null,
+            updated_at: now,
+          })
+          .where(eq(effects.effect_id, effectId));
+        await transaction.insert(outbox).values({
+          event_id: `effect:${effectId}:checkpoint:${row.attempts}`,
+          effect_id: effectId,
+          created_at: now,
+        });
+        return true;
+      }),
     fail: (effectId, workerId, update, now) =>
       updateLeased(effectId, workerId, update, now),
     quarantineUnknown: (effectId, attempt, update, now) =>

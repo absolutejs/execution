@@ -3,6 +3,29 @@
   "name": "@absolutejs/execution",
   "releases": [
     {
+      "version": "0.14.12",
+      "date": "2026-11-01",
+      "changes": [
+        {
+          "kind": "added",
+          "summary": "Yield only after durable step checkpoints and atomically queue a fresh worker attempt, preserving paid-work progress without consuming failure retries.",
+          "symbols": [
+            "runCheckpointedSteps",
+            "CheckpointYieldError",
+            "isCheckpointYieldError",
+            "EffectStore",
+            "createExecutionQueueHandler",
+            "createEffectWorker",
+            "createPostgresEffectStore",
+            "createDrizzleEffectStore",
+            "createMemoryEffectStore",
+            "EffectAttemptOutcome",
+            "CheckpointedStepsOptions"
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.14.11",
       "date": "2026-10-28",
       "changes": [

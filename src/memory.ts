@@ -111,6 +111,27 @@ export const createMemoryEffectStore = (): EffectStore &
         outbox.set(event.eventId, next);
         return structuredClone(next);
       }),
+    defer: (effectId, workerId, now) =>
+      locked(() => {
+        const row = rows.get(effectId);
+        if (
+          !row ||
+          row.status !== "leased" ||
+          row.leaseOwner !== workerId ||
+          (row.leaseExpiresAt ?? 0) <= now
+        )
+          return false;
+        const { leaseOwner, leaseExpiresAt, error, ...rest } = row;
+        rows.set(effectId, {
+          ...rest,
+          status: "pending",
+          availableAt: now,
+          updatedAt: now,
+        });
+        const eventId = `effect:${effectId}:checkpoint:${row.attempts}`;
+        outbox.set(eventId, { attempts: 0, effectId, eventId });
+        return true;
+      }),
     fail: (effectId, workerId, update, now) =>
       locked(() => {
         const row = rows.get(effectId);

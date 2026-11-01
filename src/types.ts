@@ -39,6 +39,7 @@ export type EffectProviderReconciliationReference = {
 export type EffectAttemptKind = "execute" | "compensate";
 export type EffectAttemptOutcome =
   | "running"
+  | "deferred"
   | "succeeded"
   | "failed"
   | "unknown";
@@ -120,6 +121,8 @@ export type EffectStore = {
     },
     now: number,
   ) => Promise<boolean>;
+  /** Atomically release the lease and enqueue a new outbox event after a safe checkpoint. */
+  defer: (effectId: string, workerId: string, now: number) => Promise<boolean>;
   quarantineUnknown: (
     effectId: string,
     attempt: number,

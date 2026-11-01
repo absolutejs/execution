@@ -1,3 +1,7 @@
+export {
+  CheckpointYieldError,
+  isCheckpointYieldError,
+} from "./checkpointYield";
 export { createMemoryEffectStore } from "./memory";
 export { createDrizzleEffectStore } from "./drizzleEffect";
 export {

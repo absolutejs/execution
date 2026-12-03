@@ -197,3 +197,19 @@ reason: "funding" }`. The runner checks the exact checkpoint revision, immutable
 plan and pause reason, preserves completed results, and rejects any in-flight
 uncertain operation. A plain `false` remains a terminal stop. Never reset a
 checkpoint or create a new plan just to retry a funding interruption.
+
+### Terminal effect failures
+
+Both `createExecutionQueueHandler` and `createEffectWorker` accept an optional
+synchronous `isRetryableError(error)` classifier. Return `false` for a known
+terminal rejection (for example, denied approval) to persist `dead_letter`
+immediately; return `true` to retain normal retry limits. Without a classifier,
+existing retry behavior is unchanged. The original error remains in the effect
+record and, for queued effects, the attempt ledger. A terminal queued effect is
+acknowledged rather than thrown again; applications should retain their error
+telemetry at the handler boundary.
+
+Unknown provider outcomes, interrupted queue executions, and uncertain completion
+writes always require reconciliation and bypass this classifier. A throwing or
+invalid classifier also quarantines the effect instead of risking a duplicate
+external operation. Checkpoint continuations retain their existing defer behavior.

@@ -1,5 +1,7 @@
+import { classifyEffectFailure } from "./failurePolicy";
 import { isCheckpointYieldError } from "./checkpointYield";
 import type {
+  EffectFailureClassifier,
   EffectHandler,
   EffectProviderReconciliationReference,
   EffectStore,
@@ -27,6 +29,7 @@ export class UnknownEffectOutcomeError extends Error {
  * queue-postgres owns worker leases, retries, delayed work, and dead letters. */
 export const createEffectWorker = ({
   handlers,
+  isRetryableError,
   leaseMs = 30_000,
   maxAttempts = 5,
   now = Date.now,
@@ -34,6 +37,7 @@ export const createEffectWorker = ({
   workerId,
 }: {
   handlers: Record<string, EffectHandler>;
+  isRetryableError?: EffectFailureClassifier;
   leaseMs?: number;
   maxAttempts?: number;
   now?: () => number;
@@ -87,18 +91,28 @@ export const createEffectWorker = ({
           { cause: deferralCause },
         );
       }
-      const error =
+      let error =
         providerReturned && !(caught instanceof UnknownEffectOutcomeError)
           ? new UnknownEffectOutcomeError(
               "Provider returned but local completion could not be confirmed",
             )
           : caught;
+      const classification =
+        error instanceof UnknownEffectOutcomeError
+          ? { retryable: false }
+          : classifyEffectFailure(error, isRetryableError);
+      if ("error" in classification && classification.error)
+        error = new UnknownEffectOutcomeError(
+          "Effect failure classification failed; reconciliation required",
+          { cause: classification.error },
+        );
       const message = error instanceof Error ? error.message : "Effect failed";
       const unknown = error instanceof UnknownEffectOutcomeError;
-      const reconciliationReference = unknown
-        ? (error.reconciliationReference ??
-          effectProviderReconciliationReferenceFromResult(result))
-        : undefined;
+      const reconciliationReference =
+        error instanceof UnknownEffectOutcomeError
+          ? (error.reconciliationReference ??
+            effectProviderReconciliationReferenceFromResult(result))
+          : undefined;
       if (unknown)
         await store.quarantineUnknown(
           effect.effectId,
@@ -113,7 +127,7 @@ export const createEffectWorker = ({
         await store.fail(
           effect.effectId,
           workerId,
-          effect.attempts >= maxAttempts
+          !classification.retryable || effect.attempts >= maxAttempts
             ? { error: message, status: "dead_letter" }
             : {
                 availableAt:

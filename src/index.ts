@@ -142,6 +142,7 @@ export type {
   EffectAttempt,
   EffectAttemptKind,
   EffectAttemptOutcome,
+  EffectFailureClassifier,
   EffectHandler,
   EffectHandlerContext,
   EffectOutboxRecord,

@@ -1,82 +1,97 @@
 {
-  "contract": 1,
-  "name": "@absolutejs/execution",
-  "releases": [
-    {
-      "version": "0.14.12",
-      "date": "2026-11-01",
-      "changes": [
-        {
-          "kind": "added",
-          "summary": "Yield only after durable step checkpoints and atomically queue a fresh worker attempt, preserving paid-work progress without consuming failure retries.",
-          "symbols": [
-            "runCheckpointedSteps",
-            "CheckpointYieldError",
-            "isCheckpointYieldError",
-            "EffectStore",
-            "createExecutionQueueHandler",
-            "createEffectWorker",
-            "createPostgresEffectStore",
-            "createDrizzleEffectStore",
-            "createMemoryEffectStore",
-            "EffectAttemptOutcome",
-            "CheckpointedStepsOptions"
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.14.11",
-      "date": "2026-10-28",
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Preserve the original exception cause when a checkpointed step becomes uncertain, without changing replay safety.",
-          "symbols": [
-            "UnknownEffectOutcomeError",
-            "runCheckpointedSteps"
-          ]
-        }
-      ]
-    },
-    {
-      "changes": [
-        {
-          "kind": "added",
-          "summary": "Continue explicit funding pauses without replaying completed or uncertain steps",
-          "symbols": [
-            "StepCheckpoint",
-            "CheckpointedStepsOptions",
-            "runCheckpointedSteps"
-          ]
-        }
-      ],
-      "date": "2026-10-20",
-      "version": "0.14.10"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Confirm durable completion before sealing attempt success; quarantine completion write failures after provider return."
-        }
-      ],
-      "date": "2026-10-07",
-      "version": "0.14.9"
-    },
-    {
-      "changes": [
-        {
-          "kind": "changed",
-          "summary": "Persist bounded step progress and renew queued effect leases; quarantine interrupted provider outcomes.",
-          "symbols": [
-            "createExecutionQueueHandler",
-            "runCheckpointedSteps"
-          ]
-        }
-      ],
-      "date": "2026-09-13",
-      "version": "0.14.8"
-    }
-  ]
+	"contract": 1,
+	"name": "@absolutejs/execution",
+	"releases": [
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Allow queued and standalone effects to classify known terminal failures without retrying; preserve uncertain outcomes for reconciliation",
+					"symbols": [
+						"createExecutionQueueHandler",
+						"createEffectWorker",
+						"EffectFailureClassifier"
+					]
+				}
+			],
+			"date": "2026-12-03",
+			"version": "0.14.13"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Yield only after durable step checkpoints and atomically queue a fresh worker attempt, preserving paid-work progress without consuming failure retries.",
+					"symbols": [
+						"runCheckpointedSteps",
+						"CheckpointYieldError",
+						"isCheckpointYieldError",
+						"EffectStore",
+						"createExecutionQueueHandler",
+						"createEffectWorker",
+						"createPostgresEffectStore",
+						"createDrizzleEffectStore",
+						"createMemoryEffectStore",
+						"EffectAttemptOutcome",
+						"CheckpointedStepsOptions"
+					]
+				}
+			],
+			"date": "2026-11-01",
+			"version": "0.14.12"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Preserve the original exception cause when a checkpointed step becomes uncertain, without changing replay safety.",
+					"symbols": [
+						"UnknownEffectOutcomeError",
+						"runCheckpointedSteps"
+					]
+				}
+			],
+			"date": "2026-10-28",
+			"version": "0.14.11"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Continue explicit funding pauses without replaying completed or uncertain steps",
+					"symbols": [
+						"StepCheckpoint",
+						"CheckpointedStepsOptions",
+						"runCheckpointedSteps"
+					]
+				}
+			],
+			"date": "2026-10-20",
+			"version": "0.14.10"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Confirm durable completion before sealing attempt success; quarantine completion write failures after provider return."
+				}
+			],
+			"date": "2026-10-07",
+			"version": "0.14.9"
+		},
+		{
+			"changes": [
+				{
+					"kind": "changed",
+					"summary": "Persist bounded step progress and renew queued effect leases; quarantine interrupted provider outcomes.",
+					"symbols": [
+						"createExecutionQueueHandler",
+						"runCheckpointedSteps"
+					]
+				}
+			],
+			"date": "2026-09-13",
+			"version": "0.14.8"
+		}
+	]
 }

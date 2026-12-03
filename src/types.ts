@@ -1,3 +1,9 @@
+/** Return false only for a definite failure that must not be retried.
+ * Unknown outcomes, interrupted execution and uncertain commits bypass this
+ * classifier and remain quarantined. Throwing or returning a non-boolean also
+ * quarantines the effect. Omit to retain attempt-limit retry behavior. */
+export type EffectFailureClassifier = (error: unknown) => boolean;
+
 export type EffectStatus =
   | "pending"
   | "leased"

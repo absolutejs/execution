@@ -1,8 +1,10 @@
+import { classifyEffectFailure } from "./failurePolicy";
 import { isCheckpointYieldError } from "./checkpointYield";
 import { Type } from "@sinclair/typebox";
 import { effectProviderReconciliationReferenceFromResult } from "./adapterExecution";
 import { UnknownEffectOutcomeError } from "./worker";
 import type {
+  EffectFailureClassifier,
   EffectHandler,
   EffectStore,
   ExecutionQueueHandler,
@@ -52,6 +54,7 @@ export const createExecutionOutboxDispatcher = ({
 export const createExecutionQueueHandler =
   ({
     handlers,
+    isRetryableError,
     leaseMs = 30_000,
     heartbeatMs = Math.floor(leaseMs / 3),
     now = Date.now,
@@ -59,6 +62,7 @@ export const createExecutionQueueHandler =
     workerId = crypto.randomUUID(),
   }: {
     handlers: Record<string, EffectHandler>;
+    isRetryableError?: EffectFailureClassifier;
     leaseMs?: number;
     heartbeatMs?: number;
     now?: () => number;
@@ -189,7 +193,7 @@ export const createExecutionQueueHandler =
           { cause: deferralCause },
         );
       }
-      const outcomeError = signal.aborted
+      let outcomeError = signal.aborted
         ? new UnknownEffectOutcomeError(
             "Execution interrupted; outcome requires reconciliation",
           )
@@ -198,6 +202,15 @@ export const createExecutionQueueHandler =
               "Provider returned but local completion could not be confirmed",
             )
           : error;
+      const classification =
+        outcomeError instanceof UnknownEffectOutcomeError
+          ? { retryable: false }
+          : classifyEffectFailure(outcomeError, isRetryableError);
+      if ("error" in classification && classification.error)
+        outcomeError = new UnknownEffectOutcomeError(
+          "Effect failure classification failed; reconciliation required",
+          { cause: classification.error },
+        );
       const message =
         outcomeError instanceof Error
           ? outcomeError.message
@@ -218,7 +231,9 @@ export const createExecutionQueueHandler =
         );
         return;
       }
-      const dead = context.attempts + 1 >= context.maxAttempts;
+      const dead =
+        !classification.retryable ||
+        context.attempts + 1 >= context.maxAttempts;
       await store.finishAttempt(attemptId, "failed", now(), message);
       await store.fail(
         effectId,

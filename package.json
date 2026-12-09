@@ -1,9 +1,9 @@
 {
   "name": "@absolutejs/execution",
-  "version": "0.14.13",
+  "version": "0.14.14",
   "description": "Crash-safe external effect execution for AI agents with a transactional outbox, queue integration, reconciliation, and compensation.",
   "type": "module",
-  "license": "MIT",
+  "license": "BUSL-1.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/absolutejs/execution.git"

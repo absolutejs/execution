@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "Relicensed under the Business Source License 1.1; earlier versions keep their MIT license"
+				}
+			],
+			"date": "2026-12-09",
+			"version": "0.14.14"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Allow queued and standalone effects to classify known terminal failures without retrying; preserve uncertain outcomes for reconciliation",
 					"symbols": [

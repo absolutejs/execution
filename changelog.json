@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Builds its manifest and queue job schemas with typebox 1.x, which @absolutejs/manifest 0.10 and @absolutejs/queue 0.10 require; with @sinclair/typebox, the manifest's settings schema was not recognised",
+					"symbols": [
+						"manifest",
+						"executionJobs"
+					]
+				}
+			],
+			"date": "2026-12-10",
+			"version": "0.14.15"
+		},
+		{
+			"changes": [
+				{
 					"kind": "changed",
 					"summary": "Relicensed under the Business Source License 1.1; earlier versions keep their MIT license"
 				}

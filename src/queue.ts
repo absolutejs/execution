@@ -1,6 +1,6 @@
 import { classifyEffectFailure } from "./failurePolicy";
 import { isCheckpointYieldError } from "./checkpointYield";
-import { Type } from "@sinclair/typebox";
+import { Type } from "typebox";
 import { effectProviderReconciliationReferenceFromResult } from "./adapterExecution";
 import { UnknownEffectOutcomeError } from "./worker";
 import type {

@@ -1,3 +1,7 @@
+import {
+  agentCertificationDigest,
+  passesExecutionAdapterConformance,
+} from "@absolutejs/agent-conformance";
 import type { ExecutionSqlClient } from "./postgres";
 
 export type EffectAdapterDestination = {
@@ -140,14 +144,6 @@ export class EffectAdapterActivationError extends Error {}
 const DEFAULT_CERTIFICATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 const REQUIRED_PROFILE = "absolutejs-agent-first-1";
 const SECRET_ALIAS_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
-const REQUIRED_SUITES = [
-  "agent-durable-execution-boundary",
-  "agent-effect-adapter-registry",
-  "agent-effect-adapter-installations",
-  "agent-effect-adapter-execution",
-  "agent-effect-reconciliation-runtime",
-] as const;
-
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
@@ -161,24 +157,6 @@ export const effectAdapterDescriptorDigest = async (
   descriptor: EffectAdapterDescriptor,
 ) =>
   `sha256:${Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stable(descriptor)))).toString("hex")}`;
-
-const conformanceCertificateDigest = async (
-  certificate: EffectAdapterConformanceCertificate,
-) =>
-  `sha256:${Buffer.from(
-    await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(
-        stable({
-          subject: certificate.subject,
-          profile: certificate.profile,
-          issuedAt: certificate.issuedAt,
-          passed: certificate.passed,
-          reports: certificate.reports,
-        }),
-      ),
-    ),
-  ).toString("hex")}`;
 
 const duplicates = (values: ReadonlyArray<string>) =>
   new Set(values).size !== values.length;
@@ -487,12 +465,12 @@ export const createEffectAdapterRegistry = (options: {
         reasons.push("certification_identity_mismatch");
       if (
         certification.certificate.profile !== REQUIRED_PROFILE ||
-        !certification.certificate.passed
+        certification.certificate.passed !== true
       )
         reasons.push("certification_failed");
       if (
         certification.certificate.digest !==
-        (await conformanceCertificateDigest(certification.certificate))
+        (await agentCertificationDigest(certification.certificate))
       )
         reasons.push("certification_digest_invalid");
       if (
@@ -501,18 +479,9 @@ export const createEffectAdapterRegistry = (options: {
         now() - issuedAt > maximumAge
       )
         reasons.push("certification_stale");
-      const suitesPass = REQUIRED_SUITES.every((requiredSuite) => {
-        const suite = certification.certificate.reports.find(
-          ({ suite }) => suite === requiredSuite,
-        );
-        return (
-          suite !== undefined &&
-          suite.failed === 0 &&
-          !suite.results.some(({ passed }) => !passed)
-        );
-      });
-      if (!suitesPass) reasons.push("required_suite_missing_or_failed");
-      if (!(await options.verifyEvidence(certification)))
+      if (!passesExecutionAdapterConformance(certification.certificate.reports))
+        reasons.push("required_suite_missing_or_failed");
+      if ((await options.verifyEvidence(certification)) !== true)
         reasons.push("evidence_unverified");
       if (!certification.evidenceReference.trim())
         reasons.push("evidence_reference_missing");

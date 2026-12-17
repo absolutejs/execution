@@ -1,5 +1,9 @@
+import { completeAdapterReports } from "./adapterReports";
 import { describe, expect, test } from "bun:test";
-import { createAgentCertification } from "@absolutejs/agent-conformance";
+import {
+  agentCertificationDigest,
+  createAgentCertification,
+} from "@absolutejs/agent-conformance";
 import {
   createEffectAdapterRegistry,
   createMemoryEffectAdapterRegistryStore,
@@ -29,50 +33,7 @@ const certificate = async (
   adapterVersion: value.version,
   certificate: await createAgentCertification({
     issuedAt,
-    reports: [
-      {
-        failed: 0,
-        passed: 1,
-        results: [{ name: "execution-boundary/replay", passed: true }],
-        suite: "agent-durable-execution-boundary",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [
-          { name: "adapter-registry/uncertified-activation", passed: true },
-        ],
-        suite: "agent-effect-adapter-registry",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [{ name: "adapter-installations/default-off", passed: true }],
-        suite: "agent-effect-adapter-installations",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [
-          {
-            name: "adapter-execution/authorization-before-credentials",
-            passed: true,
-          },
-        ],
-        suite: "agent-effect-adapter-execution",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [
-          {
-            name: "reconciliation-runtime/authorization-before-query-credentials",
-            passed: true,
-          },
-        ],
-        suite: "agent-effect-reconciliation-runtime",
-      },
-    ],
+    reports: completeAdapterReports(),
     subject: { name: value.adapterId, version: value.version },
   }),
   descriptorDigest: await effectAdapterDescriptorDigest(value),
@@ -80,6 +41,52 @@ const certificate = async (
 });
 
 describe("effect adapter certification registry", () => {
+  test("rechecks retained active adapters and accepts replacement evidence", async () => {
+    const value = descriptor();
+    const store = createMemoryEffectAdapterRegistryStore();
+    const registry = createEffectAdapterRegistry({
+      now: () => Date.parse("2026-07-20T01:00:00.000Z"),
+      store,
+      verifyEvidence: async () => true,
+    });
+    await registry.register(value);
+    const full = await certificate(value);
+    const reports = full.certificate.reports.map((row) => ({
+      ...row,
+      results: row.results.slice(0, 1),
+      passed: 1,
+    }));
+    const payload = { ...full.certificate, reports };
+    const legacy = {
+      ...full,
+      certificate: {
+        ...payload,
+        digest: await agentCertificationDigest(payload),
+      },
+    };
+    const reason = "required_suite_missing_or_failed";
+    await expect(registry.certify(legacy)).rejects.toThrow(reason);
+    await store.save({
+      ...(await store.get(value.adapterId))!,
+      active: true,
+      certification: legacy,
+    });
+    expect((await registry.inventory())[0]).toMatchObject({
+      active: true,
+      eligible: false,
+      reasons: [reason],
+    });
+    await expect(
+      registry.authorize(value.adapterId, "simulation.complete"),
+    ).rejects.toThrow(reason);
+    await expect(registry.activate(value.adapterId)).rejects.toThrow(reason);
+    await registry.certify(full);
+    await registry.activate(value.adapterId);
+    expect(
+      (await registry.authorize(value.adapterId, "simulation.complete"))
+        .adapterId,
+    ).toBe(value.adapterId);
+  });
   test("blocks activation until exact fresh evidence passes", async () => {
     const value = descriptor();
     let evidenceValid = true;

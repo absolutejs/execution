@@ -1,3 +1,4 @@
+import { completeAdapterReports } from "./adapterReports";
 import { describe, expect, test } from "bun:test";
 import { createAgentCertification } from "@absolutejs/agent-conformance";
 import {
@@ -68,50 +69,7 @@ const certification = async (descriptor: EffectAdapterDescriptor) => ({
   adapterVersion: descriptor.version,
   certificate: await createAgentCertification({
     issuedAt: new Date(NOW).toISOString(),
-    reports: [
-      {
-        failed: 0,
-        passed: 1,
-        results: [{ name: "execution-boundary/replay", passed: true }],
-        suite: "agent-durable-execution-boundary",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [
-          { name: "adapter-registry/uncertified-activation", passed: true },
-        ],
-        suite: "agent-effect-adapter-registry",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [{ name: "adapter-installations/default-off", passed: true }],
-        suite: "agent-effect-adapter-installations",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [
-          {
-            name: "adapter-execution/authorization-before-credentials",
-            passed: true,
-          },
-        ],
-        suite: "agent-effect-adapter-execution",
-      },
-      {
-        failed: 0,
-        passed: 1,
-        results: [
-          {
-            name: "reconciliation-runtime/authorization-before-query-credentials",
-            passed: true,
-          },
-        ],
-        suite: "agent-effect-reconciliation-runtime",
-      },
-    ],
+    reports: completeAdapterReports(),
     subject: { name: descriptor.adapterId, version: descriptor.version },
   }),
   descriptorDigest: await effectAdapterDescriptorDigest(descriptor),

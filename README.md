@@ -213,3 +213,9 @@ Unknown provider outcomes, interrupted queue executions, and uncertain completio
 writes always require reconciliation and bypass this classifier. A throwing or
 invalid classifier also quarantines the effect instead of risking a duplicate
 external operation. Checkpoint continuations retain their existing defer behavior.
+
+## Upgrading adapter certification to 0.16
+
+Before rolling out workers, inventory retained adapters in staging. Rerun the full durable execution boundary, adapter registry, adapter installations, adapter execution and reconciliation runtime suites against each implementation. Sign fresh reports with the existing evidence process, call certify, check eligibility and activate. Check tenant installations separately. Drain older workers before resuming traffic so they cannot apply the previous rules.
+
+Even a stored active adapter is ineligible when reports are incomplete, duplicated, inconsistent or failing. Look for required_suite_missing_or_failed in inventory. A replacement certificate for an active adapter can restore authorization immediately. Deactivate it first if a separate approval is required. Evidence verification must return boolean true. Keep affected workers paused if re-certification fails.

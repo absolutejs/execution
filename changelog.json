@@ -5,6 +5,23 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"instruction": "Rerun all five suites, sign replacement certificates and recheck inventory before resuming workers.",
+						"manual": true
+					},
+					"summary": "Require complete passing conformance reports for new and retained effect adapters and strict evidence verification.",
+					"symbols": [
+						"createEffectAdapterRegistry"
+					]
+				}
+			],
+			"date": "2026-12-17",
+			"version": "0.16.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Rebuilt the published type declarations on drizzle-orm 1.0.0-rc.6, so the tables returned by executionDrizzleSchema carry rc.6's table config (isAlias) and stay assignable to PgTable; with the rc.4-built types every consumer on rc.6 failed to typecheck. Audited the source against every rc.5 and rc.6 breaking change and found no code that needed to change",
 					"symbols": [

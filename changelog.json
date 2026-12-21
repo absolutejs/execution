@@ -5,6 +5,39 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "A compensation interrupted by a crash left its effect compensating forever. startCompensation now takes a lease (leaseMs, default DEFAULT_COMPENSATION_LEASE_MS, 5 min) that heartbeat renews; once it expires another call takes the compensation over and runs it again with the same idempotency key. compensateEffect takes leaseMs and renews the lease while the handler runs. The memory, Postgres and Drizzle stores all implement it, and finishing a compensation clears the lease",
+					"symbols": [
+						"EffectStore",
+						"compensateEffect",
+						"DEFAULT_COMPENSATION_LEASE_MS",
+						"createMemoryEffectStore",
+						"createPostgresEffectStore",
+						"createDrizzleEffectStore"
+					]
+				},
+				{
+					"kind": "fixed",
+					"summary": "createEffectWorker never renewed its lease, so a handler slower than leaseMs could be claimed and run again by another worker. It now renews every leaseMs / 3 while the handler runs, and aborts the handler's signal when renewal fails",
+					"symbols": [
+						"createEffectWorker"
+					]
+				},
+				{
+					"kind": "added",
+					"summary": "Health checks for @absolutejs/health at @absolutejs/execution/health: the effect store, queue, handlers, adapters, leases, reconciliation and scheduler, plus durable checks of stuck and failed effects, adapter freshness against each adapter's declared staleAfterMs (validated before, never judged), and an overdue reconciliation scheduler. Every worker, dispatcher, handler and runtime records its calls; reconciliation failures before the adapter is known, once discarded, are now recorded",
+					"symbols": [
+						"createExecutionHealthChecks",
+						"clearExecutionHealthLog"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.16.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "breaking",
 					"migration": {
 						"instruction": "Rerun all five suites, sign replacement certificates and recheck inventory before resuming workers.",

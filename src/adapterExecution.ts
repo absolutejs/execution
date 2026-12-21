@@ -13,6 +13,7 @@ import type {
   EffectHandlerContext,
   EffectProviderReconciliationReference,
 } from "./types";
+import { recordExecutionCall, recordExecutionProblem } from "./healthLog";
 
 export type EffectAdapterExecutionEnvelope<Input = unknown> = {
   currency?: string;
@@ -319,6 +320,24 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
   ) => Promise<void>;
   settle?: (input: EffectAdapterSettlementInput<Output>) => Promise<void>;
 }): EffectHandler => {
+  /* Recorded for `@absolutejs/execution/health`, keyed by adapter: the
+   * driver, credential resolution and settlement. */
+  const adapterId = options.driver.adapterId;
+  const recorded = <Result>(part: string, call: () => Promise<Result>) =>
+    recordExecutionCall("adapters", `${adapterId}.${part}`, call);
+  const resolveCredential: typeof options.resolveCredential = async (input) => {
+    const value = await recorded("credential", () =>
+      options.resolveCredential(input),
+    );
+    // No credential behind an installed alias: every call through it fails.
+    if (!value)
+      recordExecutionProblem(
+        "adapters",
+        `${adapterId}.credential`,
+        "credentials",
+      );
+    return value;
+  };
   const prepare = async (
     input: EffectAdapterExecutionEnvelope,
     context: EffectHandlerContext,
@@ -350,7 +369,7 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
     const credentials = await resolveCredentials({
       credentials: authorization.credentials,
       descriptor: authorization.adapter,
-      resolveCredential: options.resolveCredential,
+      resolveCredential,
       tenantId: context.tenantId,
     });
 
@@ -371,9 +390,8 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
         value,
       ) as EffectAdapterExecutionEnvelope<Input>;
       const { authorization, executionContext } = await prepare(input, context);
-      const output = await options.driver.execute(
-        input.payload,
-        executionContext,
+      const output = await recorded("execute", () =>
+        options.driver.execute(input.payload, executionContext),
       );
       const reference = options.driver.reconciliationReference?.(
         output,
@@ -408,23 +426,27 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
             "A spending effect requires an installed mandate and currency",
           );
         settlement = { currency, mandateId, spendMinor: input.spendMinor };
-        await options.settle({
-          authorization: {
-            ...(input.destination ? { destination: input.destination } : {}),
-            effect: input.effect,
-            installationId: input.installationId,
-            spendBinding: context.inputDigest,
-            spendMinor: input.spendMinor,
-            tenantId: context.tenantId,
-          },
-          context,
-          installation: authorization.installation,
-          output,
-          ...(reconciliationReference
-            ? { providerReference: reconciliationReference }
-            : {}),
-          settlement,
-        });
+        const settle = options.settle;
+        const spent = settlement;
+        await recorded("settle", () =>
+          settle({
+            authorization: {
+              ...(input.destination ? { destination: input.destination } : {}),
+              effect: input.effect,
+              installationId: input.installationId,
+              spendBinding: context.inputDigest,
+              spendMinor: input.spendMinor,
+              tenantId: context.tenantId,
+            },
+            context,
+            installation: authorization.installation,
+            output,
+            ...(reconciliationReference
+              ? { providerReference: reconciliationReference }
+              : {}),
+            settlement: spent,
+          }),
+        );
       }
 
       return {
@@ -460,22 +482,25 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
         installationId: result.installationId,
         payload: undefined,
       };
-      await options.driver.compensate!(
-        result.output,
-        (await prepare(input, context)).executionContext,
+      const compensate = options.driver.compensate;
+      if (!compensate)
+        throw new EffectAdapterExecutionError(
+          "The adapter driver can't compensate",
+        );
+      const { executionContext } = await prepare(input, context);
+      await recorded("compensate", () =>
+        compensate(result.output, executionContext),
       );
       if (result.settlement) {
         if (!options.refundSettlement)
           throw new EffectAdapterExecutionError(
             "Compensated spending requires a settlement refund handler",
           );
-        await options.refundSettlement({
-          context,
-          result: {
-            ...result,
-            settlement: result.settlement,
-          },
-        });
+        const refund = options.refundSettlement;
+        const settlement = result.settlement;
+        await recorded("refund", () =>
+          refund({ context, result: { ...result, settlement } }),
+        );
       }
     };
 

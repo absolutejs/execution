@@ -6,6 +6,7 @@ import type {
   EffectRecoveryStore,
   EffectStore,
 } from "./types";
+import { DEFAULT_COMPENSATION_LEASE_MS } from "./types";
 
 export const createMemoryEffectStore = (): EffectStore &
   EffectRecoveryStore => {
@@ -172,6 +173,7 @@ export const createMemoryEffectStore = (): EffectStore &
         rows.set(effectId, {
           ...row,
           ...(error === undefined ? {} : { error }),
+          leaseExpiresAt: undefined,
           leaseOwner: undefined,
           status: error === undefined ? "compensated" : "compensation_failed",
           updatedAt: now,
@@ -193,7 +195,11 @@ export const createMemoryEffectStore = (): EffectStore &
     heartbeat: (effectId, workerId, leaseMs, now) =>
       locked(() => {
         const row = rows.get(effectId);
-        if (!row || row.status !== "leased" || row.leaseOwner !== workerId) {
+        if (
+          !row ||
+          (row.status !== "leased" && row.status !== "compensating") ||
+          row.leaseOwner !== workerId
+        ) {
           return false;
         }
         rows.set(effectId, {
@@ -298,17 +304,29 @@ export const createMemoryEffectStore = (): EffectStore &
         });
         return true;
       }),
-    startCompensation: (effectId, workerId, now) =>
+    startCompensation: (
+      effectId,
+      workerId,
+      now,
+      leaseMs = DEFAULT_COMPENSATION_LEASE_MS,
+    ) =>
       locked(() => {
         const row = rows.get(effectId);
+        // A compensation from before leases has none: its last update ages out.
+        const abandoned =
+          row?.status === "compensating" &&
+          (row.leaseExpiresAt ?? row.updatedAt + leaseMs) <= now;
         if (
           !row ||
-          (row.status !== "succeeded" && row.status !== "compensation_failed")
+          (row.status !== "succeeded" &&
+            row.status !== "compensation_failed" &&
+            !abandoned)
         ) {
           return undefined;
         }
         const next: EffectRecord = {
           ...row,
+          leaseExpiresAt: now + leaseMs,
           leaseOwner: workerId,
           status: "compensating",
           updatedAt: now,

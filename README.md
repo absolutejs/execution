@@ -214,6 +214,53 @@ writes always require reconciliation and bypass this classifier. A throwing or
 invalid classifier also quarantines the effect instead of risking a duplicate
 external operation. Checkpoint continuations retain their existing defer behavior.
 
+## Health checks
+
+`@absolutejs/execution/health` gives checks for `@absolutejs/health` (an
+optional peer):
+
+```ts
+import { createHealthChecker } from "@absolutejs/health";
+import { createExecutionHealthChecks } from "@absolutejs/execution/health";
+
+const checker = createHealthChecker({
+  checks: createExecutionHealthChecks({
+    effects: store,
+    adapters: registryStore,
+    adapterHealth: adapterHealthStore,
+    scheduler: { store: schedulerStore, schedulerId: "reconcile" },
+  }),
+});
+```
+
+| Check                         | Fails when                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `execution_store`             | The effect store keeps failing. Missing tables fail at once.                                                                    |
+| `execution_queue`             | Enqueuing outbox events keeps failing.                                                                                          |
+| `execution_handlers`          | Effect handlers or their compensations keep failing. A checkpoint yield doesn't count.                                          |
+| `execution_adapters`          | An adapter's driver, credential, settlement or refund keeps failing. A missing credential or refused key fails at once.         |
+| `execution_leases`            | Workers keep losing leases on effects, compensations or outbox events.                                                          |
+| `execution_reconciliation`    | Reconciliation queries keep failing, including before the adapter is known.                                                     |
+| `execution_scheduler`         | Reconciliation scheduler runs keep failing.                                                                                     |
+| `execution_effects`           | With `effects`: effects wait for a worker, are abandoned, stay unknown too long, or were dead-lettered or failed to compensate. |
+| `execution_adapter_freshness` | With `adapters` and `adapterHealth`: an adapter's provider checks have failed past its declared `staleAfterMs`.                 |
+| `execution_scheduler_due`     | With `scheduler`: the enabled scheduler is overdue, or its last run failed.                                                     |
+
+The worker, dispatcher, queue handler, compensation, runtime executor,
+adapter execution handler, reconciliation runtime and scheduler record their
+calls; nothing to wire. Messages carry handler and adapter names and counts,
+never an effect's input, result, tenant or idempotency key. Options:
+`stalledAfterMs` (5 min), `reconcileWithinMs` (1 h), `failedWithinMs`
+(24 h), `windowMs` (15 min), `failAfter` (3), `graceMs` (2 min), `exclude`,
+`describe`, `group`.
+
+Leases: the standalone `createEffectWorker` renews an effect's lease every
+`leaseMs / 3` while its handler runs, as the queue handler does.
+`compensateEffect` takes a lease (`leaseMs`, default 5 min), renews it while
+the compensation runs, and takes over a compensation whose process stopped
+once that lease expires, running it again with the same
+`<idempotencyKey>:compensate` key.
+
 ## Upgrading adapter certification to 0.16
 
 Before rolling out workers, inventory retained adapters in staging. Rerun the full durable execution boundary, adapter registry, adapter installations, adapter execution and reconciliation runtime suites against each implementation. Sign fresh reports with the existing evidence process, call certify, check eligibility and activate. Check tenant installations separately. Drain older workers before resuming traffic so they cannot apply the previous rules.

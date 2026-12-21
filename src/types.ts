@@ -173,10 +173,14 @@ export type EffectStore = {
     now: number,
     error?: string,
   ) => Promise<void>;
+  /** Claims a succeeded (or failed-to-compensate) effect for compensation
+   * with a lease of `leaseMs` (default 5 min). A compensation whose lease
+   * expired, because its worker stopped, can be claimed again. */
   startCompensation: (
     effectId: string,
     workerId: string,
     now: number,
+    leaseMs?: number,
   ) => Promise<EffectRecord | undefined>;
   finishCompensation: (
     effectId: string,
@@ -248,3 +252,7 @@ export type ExecutionQueueHandler = (
   payload: ExecutionJobs["absolutejs.execution.effect"],
   context: ExecutionQueueContext,
 ) => Promise<void> | void;
+
+/** How long a compensation holds its effect before another worker may take
+ *  it over, unless renewed while the compensation runs. */
+export const DEFAULT_COMPENSATION_LEASE_MS = 5 * 60_000;

@@ -6,6 +6,7 @@ import type {
   EffectRecoveryStore,
   EffectStore,
 } from "./types";
+import { DEFAULT_COMPENSATION_LEASE_MS } from "./types";
 
 export type ExecutionSqlResult<Row> = { rows: Row[] };
 export type ExecutionSqlClient = {
@@ -246,7 +247,7 @@ export const createPostgresEffectStore = ({
     },
     finishCompensation: async (effectId, workerId, now, error) => {
       const result = await client.query<{ effect_id: string }>(
-        `UPDATE ${ns}.effects SET status = $3, lease_owner = NULL, updated_at = $4, data = (data - 'leaseOwner') || $5::text::jsonb WHERE effect_id = $1 AND lease_owner = $2 AND status = 'compensating' RETURNING effect_id`,
+        `UPDATE ${ns}.effects SET status = $3, lease_owner = NULL, lease_expires_at = NULL, updated_at = $4, data = (data - 'leaseOwner' - 'leaseExpiresAt') || $5::text::jsonb WHERE effect_id = $1 AND lease_owner = $2 AND status = 'compensating' RETURNING effect_id`,
         [
           effectId,
           workerId,
@@ -281,7 +282,7 @@ export const createPostgresEffectStore = ({
       ),
     heartbeat: async (effectId, workerId, leaseMs, now) => {
       const result = await client.query<{ effect_id: string }>(
-        `UPDATE ${ns}.effects SET lease_expires_at = $3::bigint + $4::bigint, updated_at = $3::bigint, data = data || jsonb_build_object('leaseExpiresAt',$3::bigint + $4::bigint,'updatedAt',$3::bigint) WHERE effect_id = $1::text AND lease_owner = $2::text AND status = 'leased' RETURNING effect_id`,
+        `UPDATE ${ns}.effects SET lease_expires_at = $3::bigint + $4::bigint, updated_at = $3::bigint, data = data || jsonb_build_object('leaseExpiresAt',$3::bigint + $4::bigint,'updatedAt',$3::bigint) WHERE effect_id = $1::text AND lease_owner = $2::text AND status IN ('leased','compensating') RETURNING effect_id`,
         [effectId, workerId, now, leaseMs],
       );
       return result.rows[0] !== undefined;
@@ -457,10 +458,17 @@ export const createPostgresEffectStore = ({
       );
       return result.rows[0] !== undefined;
     },
-    startCompensation: async (effectId, workerId, now) => {
+    startCompensation: async (
+      effectId,
+      workerId,
+      now,
+      leaseMs = DEFAULT_COMPENSATION_LEASE_MS,
+    ) => {
+      // An abandoned compensation (lease expired, or from before leases and
+      // not updated within one) can be claimed again.
       const result = await client.query<EffectRow>(
-        `UPDATE ${ns}.effects SET status = 'compensating', lease_owner = $2::text, updated_at = $3::bigint, data = data || jsonb_build_object('status','compensating','leaseOwner',$2::text,'updatedAt',$3::bigint) WHERE effect_id = $1::text AND status IN ('succeeded','compensation_failed') RETURNING data, attempts`,
-        [effectId, workerId, now],
+        `UPDATE ${ns}.effects SET status = 'compensating', lease_owner = $2::text, lease_expires_at = $3::bigint + $4::bigint, updated_at = $3::bigint, data = data || jsonb_build_object('status','compensating','leaseOwner',$2::text,'leaseExpiresAt',$3::bigint + $4::bigint,'updatedAt',$3::bigint) WHERE effect_id = $1::text AND (status IN ('succeeded','compensation_failed') OR (status = 'compensating' AND COALESCE(lease_expires_at, updated_at + $4::bigint) <= $3::bigint)) RETURNING data, attempts`,
+        [effectId, workerId, now, leaseMs],
       );
       return parseEffect(result.rows[0]);
     },

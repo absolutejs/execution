@@ -1,4 +1,5 @@
 import type { ExecutionSqlClient } from "./postgres";
+import { recordExecutionFailure, recordExecutionSuccess } from "./healthLog";
 
 export type EffectReconciliationSchedulerResult = {
   failed: number;
@@ -409,8 +410,11 @@ export const createManagedEffectReconciliationScheduler = (options: {
         throw new EffectReconciliationSchedulerError(
           "Reconciliation scheduler lease was lost before completion",
         );
+      recordExecutionSuccess("scheduler", schedulerId);
       return { ran: true, result } as const;
     } catch (error) {
+      // Recorded for `@absolutejs/execution/health`; onError still gets it.
+      recordExecutionFailure("scheduler", schedulerId, error);
       await options.store.complete({
         errorCode: "run_failed",
         now: now(),
@@ -442,7 +446,11 @@ export const createManagedEffectReconciliationScheduler = (options: {
     runDueOnce,
     start: () => {
       timer ??= setInterval(
-        () => void runDueOnce().catch((error) => options.onError?.(error)),
+        () =>
+          void runDueOnce().catch((error: unknown) => {
+            recordExecutionFailure("scheduler", schedulerId, error);
+            options.onError?.(error);
+          }),
         pollMs,
       );
     },

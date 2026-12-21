@@ -1,4 +1,15 @@
-import { gt, and, asc, desc, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import {
+  gt,
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { PgAsyncDatabase } from "drizzle-orm/pg-core";
 import { encodedJsonb, executionDrizzleSchema } from "./drizzleSchema";
 import type {
@@ -8,6 +19,7 @@ import type {
   EffectRecoveryStore,
   EffectStore,
 } from "./types";
+import { DEFAULT_COMPENSATION_LEASE_MS } from "./types";
 
 type AnyPgDatabase = PgAsyncDatabase<any, any>;
 type Tables = ReturnType<typeof executionDrizzleSchema>;
@@ -208,7 +220,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
             and(
               eq(effects.effect_id, effectId),
               eq(effects.lease_owner, workerId),
-              eq(effects.status, "leased"),
+              inArray(effects.status, ["leased", "compensating"]),
             ),
           )
           .for("update")
@@ -479,7 +491,12 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           ),
         );
     },
-    startCompensation: (effectId, workerId, now) =>
+    startCompensation: (
+      effectId,
+      workerId,
+      now,
+      leaseMs = DEFAULT_COMPENSATION_LEASE_MS,
+    ) =>
       db.transaction(async (transaction) => {
         const [row] = await transaction
           .select()
@@ -487,7 +504,18 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           .where(
             and(
               eq(effects.effect_id, effectId),
-              inArray(effects.status, ["succeeded", "compensation_failed"]),
+              or(
+                inArray(effects.status, ["succeeded", "compensation_failed"]),
+                // An abandoned compensation (lease expired, or from before
+                // leases and not updated within one) can be claimed again.
+                and(
+                  eq(effects.status, "compensating"),
+                  lte(
+                    sql`coalesce(${effects.lease_expires_at}, ${effects.updated_at} + ${leaseMs})`,
+                    now,
+                  ),
+                ),
+              ),
             ),
           )
           .for("update")
@@ -495,6 +523,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
         if (!row) return undefined;
         const next: EffectRecord = {
           ...effectRecord(row),
+          leaseExpiresAt: now + leaseMs,
           leaseOwner: workerId,
           status: "compensating",
           updatedAt: now,
@@ -503,6 +532,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           .update(effects)
           .set({
             data: encodedJsonb(next),
+            lease_expires_at: now + leaseMs,
             lease_owner: workerId,
             status: "compensating",
             updated_at: now,

@@ -1,5 +1,6 @@
 import { AgentEffectDeferredError } from "@absolutejs/agent-runtime";
 import type { AgentEffectExecutor } from "@absolutejs/agent-runtime";
+import { watchExecutionCalls } from "./healthLog";
 import type { EffectRecord, EffectStore } from "./types";
 
 export class TerminalEffectError extends Error {
@@ -28,11 +29,15 @@ export const createAgentRuntimeEffectExecutor = (options: {
 }): AgentEffectExecutor => {
   const now = options.now ?? Date.now;
   const pollAfterMs = options.pollAfterMs ?? 1_000;
+  // Recorded for `@absolutejs/execution/health`.
+  const store = watchExecutionCalls("store", options.store, {
+    prefix: "store.",
+  });
 
   return {
     execute: async (input) => {
       const effectId = `runtime:${input.run.id}:${input.step.id}`;
-      const existing = await options.store.get(effectId);
+      const existing = await store.get(effectId);
       if (
         existing?.status === "succeeded" ||
         existing?.status === "compensated"
@@ -58,8 +63,8 @@ export const createAgentRuntimeEffectExecutor = (options: {
           tenantId: input.run.actor.tenantId,
           updatedAt: timestamp,
         };
-        if (!(await options.store.enqueue(effect))) {
-          const duplicate = await options.store.getByIdempotencyKey(
+        if (!(await store.enqueue(effect))) {
+          const duplicate = await store.getByIdempotencyKey(
             effect.tenantId,
             effect.idempotencyKey,
           );

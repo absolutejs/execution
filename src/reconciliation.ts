@@ -14,6 +14,7 @@ import {
 } from "./adapterExecution";
 import type { EffectEvidenceOutcome, EffectEvidenceRecord } from "./evidence";
 import type { ExecutionSqlClient } from "./postgres";
+import { recordExecutionFailure, recordExecutionSuccess } from "./healthLog";
 import type { EffectRecord, EffectStore } from "./types";
 
 export type EffectAdapterHealthSignal = "provider-query" | "provider-webhook";
@@ -552,6 +553,7 @@ export const createEffectAdapterReconciliationRuntime = (options: {
           tenantId: effect.tenantId,
         },
       );
+      recordExecutionSuccess("reconciliation", adapter.adapterId);
       await options.health.observe({
         adapterId: adapter.adapterId,
         code: "query_succeeded",
@@ -592,7 +594,15 @@ export const createEffectAdapterReconciliationRuntime = (options: {
         owner: options.workerId,
       });
       return result.status;
-    } catch {
+    } catch (error) {
+      /* Recorded for `@absolutejs/execution/health`, including failures
+       * before the adapter is known (envelope, authorization, credential),
+       * which leave no adapter health row. */
+      recordExecutionFailure(
+        "reconciliation",
+        adapter?.adapterId ?? "unresolved",
+        error,
+      );
       if (adapter && query && envelope !== undefined)
         await options.health.observe({
           adapterId: adapter.adapterId,

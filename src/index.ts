@@ -134,6 +134,7 @@ export {
   executionJobs,
 } from "./queue";
 export { createEffectWorker, UnknownEffectOutcomeError } from "./worker";
+export { DEFAULT_COMPENSATION_LEASE_MS } from "./types";
 export {
   createAgentRuntimeEffectExecutor,
   TerminalEffectError,

@@ -3,6 +3,14 @@ import { isCheckpointYieldError } from "./checkpointYield";
 import { Type } from "typebox";
 import { effectProviderReconciliationReferenceFromResult } from "./adapterExecution";
 import { UnknownEffectOutcomeError } from "./worker";
+import { renewEffectLease } from "./leaseRenewal";
+import {
+  recordExecutionCall,
+  recordExecutionProblem,
+  recordExecutionSuccess,
+  watchExecutionCalls,
+} from "./healthLog";
+import { DEFAULT_COMPENSATION_LEASE_MS } from "./types";
 import type {
   EffectFailureClassifier,
   EffectHandler,
@@ -29,27 +37,33 @@ export const createExecutionOutboxDispatcher = ({
   queue: ExecutionQueueStore;
   store: EffectStore;
   workerId?: string;
-}) => ({
-  runOnce: async () => {
-    const event = await store.claimOutbox(workerId, leaseMs, now());
-    if (!event) return undefined;
-    try {
-      await queue.enqueue({
-        idempotencyKey: event.eventId,
-        kind: "absolutejs.execution.effect",
-        maxAttempts,
-        payload: { effectId: event.effectId },
-      });
-      if (!(await store.publishOutbox(event.eventId, workerId))) {
-        throw new Error("Execution outbox lease lost before publish commit");
+}) => {
+  // Recorded for `@absolutejs/execution/health`.
+  const effects = watchExecutionCalls("store", store, { prefix: "store." });
+  const jobs = watchExecutionCalls("queue", queue, { prefix: "queue." });
+  return {
+    runOnce: async () => {
+      const event = await effects.claimOutbox(workerId, leaseMs, now());
+      if (!event) return undefined;
+      try {
+        await jobs.enqueue({
+          idempotencyKey: event.eventId,
+          kind: "absolutejs.execution.effect",
+          maxAttempts,
+          payload: { effectId: event.effectId },
+        });
+        if (!(await effects.publishOutbox(event.eventId, workerId))) {
+          recordExecutionProblem("leases", "outbox", "conflict");
+          throw new Error("Execution outbox lease lost before publish commit");
+        }
+      } catch (error) {
+        await effects.retryOutbox(event.eventId, workerId);
+        throw error;
       }
-    } catch (error) {
-      await store.retryOutbox(event.eventId, workerId);
-      throw error;
-    }
-    return event.eventId;
-  },
-});
+      return event.eventId;
+    },
+  };
+};
 
 export const createExecutionQueueHandler =
   ({
@@ -77,8 +91,10 @@ export const createExecutionQueueHandler =
       heartbeatMs >= leaseMs
     )
       throw new Error("Invalid execution lease renewal interval");
+    // Recorded for `@absolutejs/execution/health`.
+    const effects = watchExecutionCalls("store", store, { prefix: "store." });
     context.signal.throwIfAborted();
-    const current = await store.get(effectId);
+    const current = await effects.get(effectId);
     if (
       !current ||
       current.status === "succeeded" ||
@@ -90,7 +106,7 @@ export const createExecutionQueueHandler =
       return;
     }
     const leaseOwner = `${workerId}:${crypto.randomUUID()}`;
-    const effect = await store.claimEffect(
+    const effect = await effects.claimEffect(
       effectId,
       leaseOwner,
       leaseMs,
@@ -100,7 +116,7 @@ export const createExecutionQueueHandler =
       throw new Error(`Effect ${effectId} is not claimable`);
     }
     const attemptId = crypto.randomUUID();
-    await store.recordAttempt({
+    await effects.recordAttempt({
       attemptId,
       effectId,
       kind: "execute",
@@ -112,8 +128,8 @@ export const createExecutionQueueHandler =
     const handler = handlers[effect.handler];
     if (!handler) {
       const message = `Unknown effect handler: ${effect.handler}`;
-      await store.finishAttempt(attemptId, "failed", now(), message);
-      await store.fail(
+      await effects.finishAttempt(attemptId, "failed", now(), message);
+      await effects.fail(
         effectId,
         leaseOwner,
         { error: message, status: "dead_letter" },
@@ -126,9 +142,11 @@ export const createExecutionQueueHandler =
     let renewal: Promise<void> | undefined;
     const renew = async () => {
       try {
-        if (!(await store.heartbeat(effectId, leaseOwner, leaseMs, now())))
+        if (!(await effects.heartbeat(effectId, leaseOwner, leaseMs, now())))
           throw new Error("Execution lease lost");
+        recordExecutionSuccess("leases", "queue");
       } catch {
+        recordExecutionProblem("leases", "queue", "conflict");
         leaseAbort.abort(
           new UnknownEffectOutcomeError(
             "Execution lease renewal failed; outcome requires reconciliation",
@@ -149,27 +167,35 @@ export const createExecutionQueueHandler =
     let result: unknown;
     let providerReturned = false;
     try {
-      result = await handler.execute(effect.input, {
-        actionId: effect.actionId,
-        effectId: effect.effectId,
-        idempotencyKey: effect.idempotencyKey,
-        inputDigest: effect.inputDigest,
-        ...(effect.runId ? { runId: effect.runId } : {}),
-        signal,
-        tenantId: effect.tenantId,
-      });
+      result = await recordExecutionCall(
+        "handlers",
+        effect.handler,
+        () =>
+          handler.execute(effect.input, {
+            actionId: effect.actionId,
+            effectId: effect.effectId,
+            idempotencyKey: effect.idempotencyKey,
+            inputDigest: effect.inputDigest,
+            ...(effect.runId ? { runId: effect.runId } : {}),
+            signal,
+            tenantId: effect.tenantId,
+          }),
+        undefined,
+        isCheckpointYieldError,
+      );
       providerReturned = true;
       await stopRenewal();
       if (signal.aborted)
         throw new UnknownEffectOutcomeError(
           "Execution interrupted before completion was committed",
         );
-      if (!(await store.succeed(effectId, leaseOwner, result, now()))) {
+      if (!(await effects.succeed(effectId, leaseOwner, result, now()))) {
+        recordExecutionProblem("leases", "queue", "conflict");
         throw new UnknownEffectOutcomeError(
           "Provider succeeded but the local completion lease was lost",
         );
       }
-      await store.finishAttempt(attemptId, "succeeded", now());
+      await effects.finishAttempt(attemptId, "succeeded", now());
     } catch (error) {
       await stopRenewal();
       if (
@@ -180,12 +206,12 @@ export const createExecutionQueueHandler =
         let deferred = false;
         let deferralCause: unknown;
         try {
-          deferred = await store.defer(effectId, leaseOwner, now());
+          deferred = await effects.defer(effectId, leaseOwner, now());
         } catch (cause) {
           deferralCause = cause;
         }
         if (deferred) {
-          await store.finishAttempt(attemptId, "deferred", now());
+          await effects.finishAttempt(attemptId, "deferred", now());
           return;
         }
         error = new UnknownEffectOutcomeError(
@@ -219,8 +245,8 @@ export const createExecutionQueueHandler =
         const reconciliationReference =
           outcomeError.reconciliationReference ??
           effectProviderReconciliationReferenceFromResult(result);
-        await store.finishAttempt(attemptId, "unknown", now(), message);
-        await store.quarantineUnknown(
+        await effects.finishAttempt(attemptId, "unknown", now(), message);
+        await effects.quarantineUnknown(
           effectId,
           effect.attempts,
           {
@@ -234,8 +260,8 @@ export const createExecutionQueueHandler =
       const dead =
         !classification.retryable ||
         context.attempts + 1 >= context.maxAttempts;
-      await store.finishAttempt(attemptId, "failed", now(), message);
-      await store.fail(
+      await effects.finishAttempt(attemptId, "failed", now(), message);
+      await effects.fail(
         effectId,
         leaseOwner,
         {
@@ -253,6 +279,7 @@ export const createExecutionQueueHandler =
 export const compensateEffect = async ({
   effectId,
   handlers,
+  leaseMs = DEFAULT_COMPENSATION_LEASE_MS,
   now = Date.now,
   signal = new AbortController().signal,
   store,
@@ -260,16 +287,27 @@ export const compensateEffect = async ({
 }: {
   effectId: string;
   handlers: Record<string, EffectHandler>;
+  /** How long the compensation holds the effect without renewal. It is
+   *  renewed while the handler runs; if this process stops, another call can
+   *  take the compensation over once the lease expires. Default 5 min. */
+  leaseMs?: number;
   now?: () => number;
   signal?: AbortSignal;
   store: EffectStore;
   workerId?: string;
 }) => {
-  const effect = await store.startCompensation(effectId, workerId, now());
+  // Recorded for `@absolutejs/execution/health`.
+  const effects = watchExecutionCalls("store", store, { prefix: "store." });
+  const effect = await effects.startCompensation(
+    effectId,
+    workerId,
+    now(),
+    leaseMs,
+  );
   if (!effect) return false;
   const compensate = handlers[effect.handler]?.compensate;
   if (!compensate) {
-    await store.finishCompensation(
+    await effects.finishCompensation(
       effectId,
       workerId,
       now(),
@@ -278,7 +316,7 @@ export const compensateEffect = async ({
     return false;
   }
   const attemptId = crypto.randomUUID();
-  await store.recordAttempt({
+  await effects.recordAttempt({
     attemptId,
     effectId,
     kind: "compensate",
@@ -287,22 +325,38 @@ export const compensateEffect = async ({
     startedAt: now(),
     workerId,
   });
+  // Another worker may take the compensation over once this lease is lost.
+  const leaseAbort = new AbortController();
+  const lease = renewEffectLease({
+    effectId,
+    key: "compensation",
+    leaseMs,
+    lost: (cause) =>
+      leaseAbort.abort(new Error("Compensation lease lost", { cause })),
+    now,
+    owner: workerId,
+    store: effects,
+  });
   try {
-    await compensate(effect.result, {
-      actionId: effect.actionId,
-      effectId: effect.effectId,
-      idempotencyKey: `${effect.idempotencyKey}:compensate`,
-      inputDigest: effect.inputDigest,
-      ...(effect.runId ? { runId: effect.runId } : {}),
-      signal,
-      tenantId: effect.tenantId,
-    });
-    await store.finishAttempt(attemptId, "succeeded", now());
-    return await store.finishCompensation(effectId, workerId, now());
+    await recordExecutionCall("handlers", `${effect.handler}.compensate`, () =>
+      compensate(effect.result, {
+        actionId: effect.actionId,
+        effectId: effect.effectId,
+        idempotencyKey: `${effect.idempotencyKey}:compensate`,
+        inputDigest: effect.inputDigest,
+        ...(effect.runId ? { runId: effect.runId } : {}),
+        signal: AbortSignal.any([signal, leaseAbort.signal]),
+        tenantId: effect.tenantId,
+      }),
+    );
+    await lease.stop();
+    await effects.finishAttempt(attemptId, "succeeded", now());
+    return await effects.finishCompensation(effectId, workerId, now());
   } catch (error) {
+    await lease.stop();
     const message = error instanceof Error ? error.message : String(error);
-    await store.finishAttempt(attemptId, "failed", now(), message);
-    await store.finishCompensation(effectId, workerId, now(), message);
+    await effects.finishAttempt(attemptId, "failed", now(), message);
+    await effects.finishCompensation(effectId, workerId, now(), message);
     throw error;
   }
 };

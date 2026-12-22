@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/execution",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Crash-safe external effect execution for AI agents with a transactional outbox, queue integration, reconciliation, and compensation.",
   "type": "module",
   "license": "BUSL-1.1",
@@ -42,17 +42,18 @@
     "format": "prettier --write \"./**/*.{ts,json,md}\"",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "rm -rf dist && bun build src/index.ts src/health.ts src/manifest.ts --outdir dist --target=bun --external @absolutejs/health --external @absolutejs/agent-conformance --external @absolutejs/agent-runtime --external @absolutejs/manifest --external typebox --external 'typebox/*' --external drizzle-orm --external 'drizzle-orm/*' && tsc -p tsconfig.build.json && absolute-manifest emit",
+    "build": "rm -rf dist && bun build src/index.ts src/health.ts src/manifest.ts --outdir dist --target=bun --external @absolutejs/billing --external @absolutejs/health --external @absolutejs/agent-conformance --external @absolutejs/agent-runtime --external @absolutejs/manifest --external typebox --external 'typebox/*' --external drizzle-orm --external 'drizzle-orm/*' && tsc -p tsconfig.build.json && absolute-manifest emit",
     "check:package": "bun run format && bun run typecheck && bun run test && bun run build && absolute-changelog check",
     "prepublishOnly": "bun run check:package"
   },
   "dependencies": {
     "@absolutejs/agent-conformance": "0.16.0",
+    "@absolutejs/billing": "^0.27.0",
     "@absolutejs/manifest": "^0.10.0",
     "typebox": "^1.4.8"
   },
   "devDependencies": {
-    "@absolutejs/agent-runtime": "0.3.1",
+    "@absolutejs/agent-runtime": "0.4.0",
     "@absolutejs/changelog": "^0.9.1",
     "@absolutejs/health": "0.7.0",
     "@absolutejs/queue": "0.10.3",
@@ -63,7 +64,7 @@
     "typescript": "5.8.3"
   },
   "peerDependencies": {
-    "@absolutejs/agent-runtime": ">=0.3.0 <0.4.0",
+    "@absolutejs/agent-runtime": ">=0.4.0 <0.5.0",
     "@absolutejs/health": ">=0.6.0 <0.8.0",
     "drizzle-orm": ">=1.0.0-rc.6 <2"
   },

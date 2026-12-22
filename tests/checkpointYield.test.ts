@@ -1,3 +1,4 @@
+import { testDispatch } from "./testDispatch";
 import { expect, test } from "bun:test";
 import {
   CheckpointYieldError,
@@ -40,6 +41,7 @@ test("checkpoint continuations get fresh jobs without consuming retries or repea
     },
   });
   const handler = createExecutionQueueHandler({
+    authorizeDispatch: testDispatch,
     store,
     now: () => 1,
     handlers: {
@@ -103,6 +105,7 @@ test("checkpoint save failure never yields or queues another paid attempt", asyn
   const event = await store.claimOutbox("dispatcher", 100, 1);
   await store.publishOutbox(event!.eventId, "dispatcher");
   const handler = createExecutionQueueHandler({
+    authorizeDispatch: testDispatch,
     store,
     now: () => 1,
     handlers: {
@@ -142,6 +145,7 @@ test("a lost deferral commit quarantines work instead of reporting success", asy
   const base = createMemoryEffectStore();
   await base.enqueue(effect);
   const handler = createExecutionQueueHandler({
+    authorizeDispatch: testDispatch,
     store: {
       ...base,
       defer: async () => {

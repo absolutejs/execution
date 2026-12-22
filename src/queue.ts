@@ -1,3 +1,8 @@
+import {
+  dispatch,
+  ConfirmedNoEffectError,
+  type AuthorizeDispatch,
+} from "./dispatch";
 import { classifyEffectFailure } from "./failurePolicy";
 import { isCheckpointYieldError } from "./checkpointYield";
 import { Type } from "typebox";
@@ -68,6 +73,7 @@ export const createExecutionOutboxDispatcher = ({
 export const createExecutionQueueHandler =
   ({
     handlers,
+    authorizeDispatch,
     isRetryableError,
     leaseMs = 30_000,
     heartbeatMs = Math.floor(leaseMs / 3),
@@ -76,6 +82,7 @@ export const createExecutionQueueHandler =
     workerId = crypto.randomUUID(),
   }: {
     handlers: Record<string, EffectHandler>;
+    authorizeDispatch: AuthorizeDispatch;
     isRetryableError?: EffectFailureClassifier;
     leaseMs?: number;
     heartbeatMs?: number;
@@ -102,7 +109,11 @@ export const createExecutionQueueHandler =
     ) {
       return;
     }
-    if (current.status === "unknown" || current.status === "dead_letter") {
+    if (
+      current.status === "compensation_unknown" ||
+      current.status === "unknown" ||
+      current.status === "dead_letter"
+    ) {
       return;
     }
     const leaseOwner = `${workerId}:${crypto.randomUUID()}`;
@@ -113,6 +124,7 @@ export const createExecutionQueueHandler =
       now(),
     );
     if (!effect) {
+      if ((await effects.get(effectId))?.status === "unknown") return;
       throw new Error(`Effect ${effectId} is not claimable`);
     }
     const attemptId = crypto.randomUUID();
@@ -171,15 +183,24 @@ export const createExecutionQueueHandler =
         "handlers",
         effect.handler,
         () =>
-          handler.execute(effect.input, {
-            actionId: effect.actionId,
-            effectId: effect.effectId,
-            idempotencyKey: effect.idempotencyKey,
-            inputDigest: effect.inputDigest,
-            ...(effect.runId ? { runId: effect.runId } : {}),
+          dispatch(
+            effects,
+            effect,
+            "execute",
+            authorizeDispatch,
+            now,
             signal,
-            tenantId: effect.tenantId,
-          }),
+            (guarded) =>
+              handler.execute(effect.input, {
+                actionId: effect.actionId,
+                effectId: effect.effectId,
+                idempotencyKey: effect.idempotencyKey,
+                inputDigest: effect.inputDigest,
+                ...(effect.runId ? { runId: effect.runId } : {}),
+                signal: guarded,
+                tenantId: effect.tenantId,
+              }),
+          ),
         undefined,
         isCheckpointYieldError,
       );
@@ -228,6 +249,13 @@ export const createExecutionQueueHandler =
               "Provider returned but local completion could not be confirmed",
             )
           : error;
+      if (
+        !(outcomeError instanceof ConfirmedNoEffectError) &&
+        !(outcomeError instanceof UnknownEffectOutcomeError)
+      )
+        outcomeError = new UnknownEffectOutcomeError(
+          "Dispatch outcome requires review",
+        );
       const classification =
         outcomeError instanceof UnknownEffectOutcomeError
           ? { retryable: false }
@@ -238,9 +266,9 @@ export const createExecutionQueueHandler =
           { cause: classification.error },
         );
       const message =
-        outcomeError instanceof Error
-          ? outcomeError.message
-          : String(outcomeError);
+        outcomeError instanceof ConfirmedNoEffectError
+          ? "Confirmed not applied"
+          : "Dispatch outcome requires review";
       if (outcomeError instanceof UnknownEffectOutcomeError) {
         const reconciliationReference =
           outcomeError.reconciliationReference ??
@@ -279,17 +307,19 @@ export const createExecutionQueueHandler =
 export const compensateEffect = async ({
   effectId,
   handlers,
+  authorizeDispatch,
   leaseMs = DEFAULT_COMPENSATION_LEASE_MS,
   now = Date.now,
   signal = new AbortController().signal,
   store,
-  workerId = crypto.randomUUID(),
+  workerId: workerName = crypto.randomUUID(),
 }: {
   effectId: string;
   handlers: Record<string, EffectHandler>;
+  authorizeDispatch: AuthorizeDispatch;
   /** How long the compensation holds the effect without renewal. It is
    *  renewed while the handler runs; if this process stops, another call can
-   *  take the compensation over once the lease expires. Default 5 min. */
+   *  recover only a compensation that never started. Default 5 min. */
   leaseMs?: number;
   now?: () => number;
   signal?: AbortSignal;
@@ -298,6 +328,9 @@ export const compensateEffect = async ({
 }) => {
   // Recorded for `@absolutejs/execution/health`.
   const effects = watchExecutionCalls("store", store, { prefix: "store." });
+  const workerId = workerName + ":" + crypto.randomUUID();
+  if (!Number.isSafeInteger(leaseMs) || leaseMs < 1)
+    throw Error("Invalid compensation lease");
   const effect = await effects.startCompensation(
     effectId,
     workerId,
@@ -325,7 +358,7 @@ export const compensateEffect = async ({
     startedAt: now(),
     workerId,
   });
-  // Another worker may take the compensation over once this lease is lost.
+  // A lost lease after dispatch requires reviewed reconciliation.
   const leaseAbort = new AbortController();
   const lease = renewEffectLease({
     effectId,
@@ -339,24 +372,46 @@ export const compensateEffect = async ({
   });
   try {
     await recordExecutionCall("handlers", `${effect.handler}.compensate`, () =>
-      compensate(effect.result, {
-        actionId: effect.actionId,
-        effectId: effect.effectId,
-        idempotencyKey: `${effect.idempotencyKey}:compensate`,
-        inputDigest: effect.inputDigest,
-        ...(effect.runId ? { runId: effect.runId } : {}),
-        signal: AbortSignal.any([signal, leaseAbort.signal]),
-        tenantId: effect.tenantId,
-      }),
+      dispatch(
+        effects,
+        effect,
+        "compensate",
+        authorizeDispatch,
+        now,
+        AbortSignal.any([signal, leaseAbort.signal]),
+        (guarded) =>
+          compensate(effect.result, {
+            actionId: effect.actionId,
+            effectId: effect.effectId,
+            idempotencyKey: `${effect.idempotencyKey}:compensate`,
+            inputDigest: effect.inputDigest,
+            ...(effect.runId ? { runId: effect.runId } : {}),
+            signal: guarded,
+            tenantId: effect.tenantId,
+          }),
+      ),
     );
     await lease.stop();
     await effects.finishAttempt(attemptId, "succeeded", now());
     return await effects.finishCompensation(effectId, workerId, now());
   } catch (error) {
     await lease.stop();
-    const message = error instanceof Error ? error.message : String(error);
-    await effects.finishAttempt(attemptId, "failed", now(), message);
-    await effects.finishCompensation(effectId, workerId, now(), message);
-    throw error;
+    const message = "Compensation requires review";
+    await effects.updateDispatch(effectId, (row) =>
+      row.leaseOwner === workerId && row.status === "compensating"
+        ? {
+            ...row,
+            leaseOwner: undefined,
+            leaseExpiresAt: undefined,
+            updatedAt: now(),
+            status: row.dispatch
+              ? "compensation_unknown"
+              : "compensation_failed",
+            error: message,
+          }
+        : undefined,
+    );
+    await effects.finishAttempt(attemptId, "unknown", now(), message);
+    throw Error(message);
   }
 };

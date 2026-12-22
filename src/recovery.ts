@@ -186,6 +186,7 @@ export const createEffectRecoveryOperations = (options: {
       };
       if (
         !(await options.store.resolveUnknown({
+          expectedAuthorizationId: effect.dispatch?.authorizationId,
           effectId: effect.effectId,
           reconciliation,
           ...transition(request),

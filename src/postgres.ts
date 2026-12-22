@@ -1,3 +1,4 @@
+import { protectClaims } from "./dispatch";
 import type {
   EffectAttempt,
   EffectOutboxRecord,
@@ -127,7 +128,7 @@ export const createPostgresEffectStore = ({
       updatedAt: now,
     };
     const result = await client.query<{ effect_id: string }>(
-      `UPDATE ${ns}.effects SET status = $3, data = (data - 'leaseOwner' - 'leaseExpiresAt') || $4::text::jsonb, lease_owner = NULL, lease_expires_at = NULL, updated_at = $5, available_at = COALESCE($6, available_at) WHERE effect_id = $1 AND lease_owner = $2 AND status = 'leased' RETURNING effect_id`,
+      `UPDATE ${ns}.effects SET status = $3, data = (data - 'dispatch' - 'leaseOwner' - 'leaseExpiresAt') || $4::text::jsonb, lease_owner = NULL, lease_expires_at = NULL, updated_at = $5, available_at = COALESCE($6, available_at) WHERE effect_id = $1 AND lease_owner = $2 AND status = 'leased' AND lease_expires_at > $5 RETURNING effect_id`,
       [
         effectId,
         workerId,
@@ -140,7 +141,37 @@ export const createPostgresEffectStore = ({
     return result.rows[0] !== undefined;
   };
 
-  return {
+  return protectClaims({
+    durable: true,
+    updateDispatch: async (id, change) => {
+      for (let i = 0; i < 5; i++) {
+        const row = (
+          await client.query<EffectRow>(
+            `SELECT data,attempts FROM ${ns}.effects WHERE effect_id=$1`,
+            [id],
+          )
+        ).rows[0];
+        const current = parseEffect(row);
+        if (!current || !row) return false;
+        const next = change(current);
+        if (!next) return false;
+        const updated = await client.query(
+          `UPDATE ${ns}.effects SET data=$2::text::jsonb,status=$3,updated_at=$4,lease_owner=$5,lease_expires_at=$6 WHERE effect_id=$1 AND data=$7::text::jsonb AND attempts=$8 RETURNING effect_id`,
+          [
+            id,
+            JSON.stringify(next),
+            next.status,
+            next.updatedAt,
+            next.leaseOwner ?? null,
+            next.leaseExpiresAt ?? null,
+            typeof row.data === "string" ? row.data : JSON.stringify(row.data),
+            row.attempts,
+          ],
+        );
+        if (updated.rows.length) return true;
+      }
+      return false;
+    },
     enqueue: async (effect) => {
       const result = await client.query<{ effect_id: string }>(
         `WITH inserted AS (
@@ -225,7 +256,7 @@ export const createPostgresEffectStore = ({
         `WITH updated AS (
           UPDATE ${ns}.effects SET status = 'pending', available_at = $3::bigint,
             lease_owner = NULL, lease_expires_at = NULL, updated_at = $3::bigint,
-            data = (data - 'leaseOwner' - 'leaseExpiresAt' - 'error') || jsonb_build_object('status','pending','availableAt',$3::bigint,'updatedAt',$3::bigint)
+            data = (data - 'dispatch' - 'leaseOwner' - 'leaseExpiresAt' - 'error') || jsonb_build_object('status','pending','availableAt',$3::bigint,'updatedAt',$3::bigint)
           WHERE effect_id = $1 AND lease_owner = $2 AND status = 'leased' AND lease_expires_at > $3::bigint
           RETURNING effect_id, attempts
         ), queued AS (
@@ -247,7 +278,7 @@ export const createPostgresEffectStore = ({
     },
     finishCompensation: async (effectId, workerId, now, error) => {
       const result = await client.query<{ effect_id: string }>(
-        `UPDATE ${ns}.effects SET status = $3, lease_owner = NULL, lease_expires_at = NULL, updated_at = $4, data = (data - 'leaseOwner' - 'leaseExpiresAt') || $5::text::jsonb WHERE effect_id = $1 AND lease_owner = $2 AND status = 'compensating' RETURNING effect_id`,
+        `UPDATE ${ns}.effects SET status = $3, lease_owner = NULL, lease_expires_at = NULL, updated_at = $4, data = (data - 'dispatch' - 'leaseOwner' - 'leaseExpiresAt') || $5::text::jsonb WHERE effect_id = $1 AND lease_owner = $2 AND status = 'compensating' AND lease_expires_at > $4 RETURNING effect_id`,
         [
           effectId,
           workerId,
@@ -282,7 +313,7 @@ export const createPostgresEffectStore = ({
       ),
     heartbeat: async (effectId, workerId, leaseMs, now) => {
       const result = await client.query<{ effect_id: string }>(
-        `UPDATE ${ns}.effects SET lease_expires_at = $3::bigint + $4::bigint, updated_at = $3::bigint, data = data || jsonb_build_object('leaseExpiresAt',$3::bigint + $4::bigint,'updatedAt',$3::bigint) WHERE effect_id = $1::text AND lease_owner = $2::text AND status IN ('leased','compensating') RETURNING effect_id`,
+        `UPDATE ${ns}.effects SET lease_expires_at = $3::bigint + $4::bigint, updated_at = $3::bigint, data = data || jsonb_build_object('leaseExpiresAt',$3::bigint + $4::bigint,'updatedAt',$3::bigint) WHERE effect_id = $1::text AND lease_owner = $2::text AND status IN ('leased','compensating') AND lease_expires_at > $3::bigint RETURNING effect_id`,
         [effectId, workerId, now, leaseMs],
       );
       return result.rows[0] !== undefined;
@@ -382,19 +413,8 @@ export const createPostgresEffectStore = ({
       );
       return result.rows[0] !== undefined;
     },
-    reconcile: async (effectId, update, now) => {
-      const result = await client.query<{ effect_id: string }>(
-        `UPDATE ${ns}.effects SET status = $2, data = data || $3::text::jsonb, updated_at = $4 WHERE effect_id = $1 AND status = 'unknown' RETURNING effect_id`,
-        [
-          effectId,
-          update.status,
-          JSON.stringify({ ...update, updatedAt: now }),
-          now,
-        ],
-      );
-      return result.rows[0] !== undefined;
-    },
     resolveUnknown: async ({
+      expectedAuthorizationId,
       effectId,
       reconciliation,
       status,
@@ -405,9 +425,9 @@ export const createPostgresEffectStore = ({
         `WITH updated AS (
           UPDATE ${ns}.effects
           SET status = $2,
-              data = (data - 'error' - 'result') || $3::text::jsonb,
+              data = (data - 'dispatch' - 'error' - 'result') || $3::text::jsonb,
               updated_at = $4
-          WHERE effect_id = $1 AND tenant_id = $5 AND status = 'unknown'
+          WHERE effect_id = $1 AND tenant_id = $5 AND status = 'unknown' AND (data->'dispatch'->>'authorizationId') IS NOT DISTINCT FROM $13::text
           RETURNING effect_id
         ), reconciled AS (
           INSERT INTO ${ns}.effect_reconciliations
@@ -431,6 +451,7 @@ export const createPostgresEffectStore = ({
           reconciliation.evidenceReference,
           reconciliation.note,
           `effect:${effectId}:recovery:${reconciliation.reconciliationId}`,
+          expectedAuthorizationId ?? null,
         ],
       );
       return result.rows[0] !== undefined;
@@ -474,5 +495,5 @@ export const createPostgresEffectStore = ({
     },
     succeed: (effectId, workerId, result, now) =>
       effectUpdate(effectId, workerId, { result }, "succeeded", now),
-  };
+  });
 };

@@ -5,6 +5,33 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"instruction": "Drain legacy work and reconcile open attempts. Use Runtime 0.4, durable stores, authorizeDispatch and reviewed recovery as described in README.",
+						"manual": true
+					},
+					"summary": "Fence started effects and compensations and require fresh authorization at dispatch",
+					"symbols": [
+						"createEffectWorker",
+						"compensateEffect",
+						"createExecutionQueueHandler",
+						"createAgentRuntimeEffectExecutor",
+						"EffectRecord",
+						"EffectRecoveryStore",
+						"EffectStatus",
+						"EffectStore",
+						"reviewCompensation",
+						"expireDispatch",
+						"ConfirmedNoEffectError"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.17.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "A compensation interrupted by a crash left its effect compensating forever. startCompensation now takes a lease (leaseMs, default DEFAULT_COMPENSATION_LEASE_MS, 5 min) that heartbeat renews; once it expires another call takes the compensation over and runs it again with the same idempotency key. compensateEffect takes leaseMs and renews the lease while the handler runs. The memory, Postgres and Drizzle stores all implement it, and finishing a compensation clears the lease",
 					"symbols": [

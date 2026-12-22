@@ -1,3 +1,4 @@
+import { testDispatch } from "./testDispatch";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   createEffectWorker,
@@ -79,6 +80,7 @@ describe("execution health", () => {
     const store = Object.freeze(createMemoryEffectStore());
     await store.enqueue(record("e1"));
     await createEffectWorker({
+      authorizeDispatch: testDispatch,
       handlers: { send: { execute: async () => "ok" } },
       store,
       workerId: "w",
@@ -87,6 +89,7 @@ describe("execution health", () => {
     expect(await run("execution_handlers")).toMatchObject({ status: "pass" });
     await store.enqueue(record("e2", { idempotencyKey: "e2" }));
     await createEffectWorker({
+      authorizeDispatch: testDispatch,
       handlers: {
         send: {
           execute: async () => {
@@ -130,7 +133,7 @@ describe("execution health", () => {
     ).toMatchObject({ status: "pass" });
     await store.enqueue(record("waiting"));
     await store.enqueue(record("dead", { idempotencyKey: "dead" }));
-    await store.claim("w", 1_000, 0);
+    await store.claim("w", 1_000, now - 60001);
     await store.fail(
       "waiting",
       "w",

@@ -1,3 +1,5 @@
+import { ConfirmedNoEffectError } from "../src";
+import { testDispatch } from "./testDispatch";
 import { expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -49,6 +51,7 @@ for (const adapter of ["postgres", "drizzle"] as const) {
       await store.enqueue(record);
       let calls = 0;
       const handler = createExecutionQueueHandler({
+        authorizeDispatch: testDispatch,
         store,
         now: () => 1,
         workerId: "w",
@@ -57,7 +60,7 @@ for (const adapter of ["postgres", "drizzle"] as const) {
           send: {
             execute: async () => {
               calls++;
-              throw Error("approval rejected");
+              throw new ConfirmedNoEffectError("verified");
             },
           },
         },
@@ -75,13 +78,13 @@ for (const adapter of ["postgres", "drizzle"] as const) {
       expect(await store.get("e")).toMatchObject({
         status: "dead_letter",
         attempts: 1,
-        error: "approval rejected",
+        error: "Confirmed not applied",
       });
       const attempts = await client.query(
         "select outcome, error from execution.effect_attempts",
       );
       expect(attempts.rows).toEqual([
-        { outcome: "failed", error: "approval rejected" },
+        { outcome: "failed", error: "Confirmed not applied" },
       ]);
     } finally {
       await client.close();

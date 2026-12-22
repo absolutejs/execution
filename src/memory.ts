@@ -1,3 +1,4 @@
+import { protectClaims } from "./dispatch";
 import type {
   EffectAttempt,
   EffectOutboxRecord,
@@ -29,7 +30,17 @@ export const createMemoryEffectStore = (): EffectStore &
     }
   };
 
-  return {
+  return protectClaims({
+    durable: false,
+    updateDispatch: (id, change) =>
+      locked(() => {
+        const row = rows.get(id);
+        if (!row) return false;
+        const next = change(structuredClone(row));
+        if (!next) return false;
+        rows.set(id, structuredClone(next));
+        return true;
+      }),
     enqueue: (effect) =>
       locked(() => {
         if (
@@ -125,6 +136,7 @@ export const createMemoryEffectStore = (): EffectStore &
         const { leaseOwner, leaseExpiresAt, error, ...rest } = row;
         rows.set(effectId, {
           ...rest,
+          dispatch: undefined,
           status: "pending",
           availableAt: now,
           updatedAt: now,
@@ -136,12 +148,18 @@ export const createMemoryEffectStore = (): EffectStore &
     fail: (effectId, workerId, update, now) =>
       locked(() => {
         const row = rows.get(effectId);
-        if (!row || row.status !== "leased" || row.leaseOwner !== workerId) {
+        if (
+          !row ||
+          row.status !== "leased" ||
+          (row.leaseExpiresAt ?? 0) <= now ||
+          row.leaseOwner !== workerId
+        ) {
           return false;
         }
         rows.set(effectId, {
           ...row,
           ...update,
+          dispatch: undefined,
           availableAt: update.availableAt ?? row.availableAt,
           leaseExpiresAt: undefined,
           leaseOwner: undefined,
@@ -166,12 +184,14 @@ export const createMemoryEffectStore = (): EffectStore &
         if (
           !row ||
           row.status !== "compensating" ||
-          row.leaseOwner !== workerId
+          row.leaseOwner !== workerId ||
+          (row.leaseExpiresAt ?? 0) <= now
         ) {
           return false;
         }
         rows.set(effectId, {
           ...row,
+          dispatch: undefined,
           ...(error === undefined ? {} : { error }),
           leaseExpiresAt: undefined,
           leaseOwner: undefined,
@@ -198,7 +218,8 @@ export const createMemoryEffectStore = (): EffectStore &
         if (
           !row ||
           (row.status !== "leased" && row.status !== "compensating") ||
-          row.leaseOwner !== workerId
+          row.leaseOwner !== workerId ||
+          (row.leaseExpiresAt ?? 0) <= now
         ) {
           return false;
         }
@@ -252,14 +273,8 @@ export const createMemoryEffectStore = (): EffectStore &
         });
         return true;
       }),
-    reconcile: (effectId, update, now) =>
-      locked(() => {
-        const row = rows.get(effectId);
-        if (!row || row.status !== "unknown") return false;
-        rows.set(effectId, { ...row, ...update, updatedAt: now });
-        return true;
-      }),
     resolveUnknown: ({
+      expectedAuthorizationId,
       effectId,
       reconciliation,
       status,
@@ -268,10 +283,17 @@ export const createMemoryEffectStore = (): EffectStore &
     }) =>
       locked(() => {
         const row = rows.get(effectId);
-        if (!row || row.status !== "unknown") return false;
+        if (
+          !row ||
+          row.dispatch?.authorizationId !== expectedAuthorizationId ||
+          row.tenantId !== reconciliation.tenantId ||
+          row.status !== "unknown"
+        )
+          return false;
         rows.set(effectId, {
           ...row,
           ...update,
+          dispatch: undefined,
           status,
           updatedAt,
         });
@@ -337,18 +359,24 @@ export const createMemoryEffectStore = (): EffectStore &
     succeed: (effectId, workerId, result, now) =>
       locked(() => {
         const row = rows.get(effectId);
-        if (!row || row.status !== "leased" || row.leaseOwner !== workerId) {
+        if (
+          !row ||
+          row.status !== "leased" ||
+          (row.leaseExpiresAt ?? 0) <= now ||
+          row.leaseOwner !== workerId
+        ) {
           return false;
         }
         rows.set(effectId, {
           ...row,
           leaseExpiresAt: undefined,
           leaseOwner: undefined,
+          dispatch: undefined,
           result,
           status: "succeeded",
           updatedAt: now,
         });
         return true;
       }),
-  };
+  });
 };

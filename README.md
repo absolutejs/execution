@@ -257,12 +257,20 @@ never an effect's input, result, tenant or idempotency key. Options:
 Leases: the standalone `createEffectWorker` renews an effect's lease every
 `leaseMs / 3` while its handler runs, as the queue handler does.
 `compensateEffect` takes a lease (`leaseMs`, default 5 min), renews it while
-the compensation runs, and takes over a compensation whose process stopped
-once that lease expires, running it again with the same
-`<idempotencyKey>:compensate` key.
+the compensation runs, and reclaims expired leases only before dispatch. A started compensation requires reviewed evidence before another attempt.
 
 ## Upgrading adapter certification to 0.16
 
 Before rolling out workers, inventory retained adapters in staging. Rerun the full durable execution boundary, adapter registry, adapter installations, adapter execution and reconciliation runtime suites against each implementation. Sign fresh reports with the existing evidence process, call certify, check eligibility and activate. Check tenant installations separately. Drain older workers before resuming traffic so they cannot apply the previous rules.
 
 Even a stored active adapter is ineligible when reports are incomplete, duplicated, inconsistent or failing. Look for required_suite_missing_or_failed in inventory. A replacement certificate for an active adapter can restore authorization immediately. Deactivate it first if a separate approval is required. Evidence verification must return boolean true. Keep affected workers paused if re-certification fails.
+
+## Migrating to 0.17
+
+Stop old workers and drain their queues. Reconcile every unresolved lease and compensation against provider records before enabling new workers. Legacy rows have no dispatch marker. Never infer that a provider did nothing from an expired lease. Keep the existing schema and history. Finish or explicitly reconcile legacy Runtime effects under the old IDs before cutover. New IDs include tenant, user, run and step. Never resubmit a missing legacy effect.
+
+Use Agent Runtime 0.4 and a durable PostgreSQL or Drizzle store for createAgentRuntimeEffectExecutor. Supply authorize for the action and input digest. Use submit once and lookup for recovery. Custom stores must implement atomic updateDispatch, preserve dispatch markers through expiry and unknown outcomes, compare authorization IDs during resolution and reject stale lease writes. Memory is for tests.
+
+Supply authorizeDispatch(effect, kind) to createEffectWorker, createExecutionQueueHandler and compensateEffect. Issue a fresh single-use authorizationId, expiresAt in epoch milliseconds, kind "no-cost" or "paid" and an async check that revalidates the exact tenant, action, payload, live run and revocation state. Paid grants require a matching durable Billing spend policy for the bounded call. Honor the handler signal. Cancellation cannot undo an accepted provider request.
+
+Only throw ConfirmedNoEffectError with trusted proof of non-application. Any uncertain send requires reconciliation. Use expireDispatch for abandoned work and the recovery operations with evidence for unknown effects. Direct resolveUnknown calls must pass expectedAuthorizationId from the reviewed dispatch. For compensation_unknown use reviewCompensation with tenantId, effectId, authorizationId, operator, reason, evidence and applied. Verified non-application permits a fresh grant. Reconcile Billing separately before authorizing more paid work.

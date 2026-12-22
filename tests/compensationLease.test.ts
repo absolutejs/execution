@@ -1,3 +1,4 @@
+import { testDispatch } from "./testDispatch";
 import { expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -95,6 +96,7 @@ test("compensateEffect finishes a compensation abandoned by a stopped process", 
   await store.startCompensation("e", "gone", 1_000, 100);
   const refunds: string[] = [];
   const compensated = await compensateEffect({
+    authorizeDispatch: testDispatch,
     effectId: "e",
     handlers: {
       send: {
@@ -130,6 +132,7 @@ test("the standalone worker keeps its lease while a slow handler runs", async ()
     },
   };
   const first = createEffectWorker({
+    authorizeDispatch: testDispatch,
     handlers,
     leaseMs: 60,
     store,
@@ -139,6 +142,7 @@ test("the standalone worker keeps its lease while a slow handler runs", async ()
   // Without renewal the 60 ms lease would have expired twice over.
   expect(
     await createEffectWorker({
+      authorizeDispatch: testDispatch,
       handlers,
       leaseMs: 60,
       store,

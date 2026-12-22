@@ -412,10 +412,14 @@ export const createExecutionHealthChecks = (
                 (effect.leaseExpiresAt ??
                   effect.updatedAt + DEFAULT_COMPENSATION_LEASE_MS) <= stale,
             ),
-            count(
-              "unknown",
-              (effect) => effect.updatedAt <= current - reconcileWithinMs,
-            ),
+            Promise.all(
+              (["unknown", "compensation_unknown"] as const).map((status) =>
+                count(
+                  status,
+                  (effect) => effect.updatedAt <= current - reconcileWithinMs,
+                ),
+              ),
+            ).then(([a = 0, b = 0]) => a + b),
             count(
               "dead_letter",
               (effect) => effect.updatedAt > current - failedWithinMs,

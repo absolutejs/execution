@@ -1,0 +1,10 @@
+set -eu
+pass=$(openssl rand -hex 24)
+id=$(docker run --rm --detach --memory 320m --memory-swap 320m --cpus 1 --tmpfs /var/lib/postgresql:rw,size=145m -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$pass" postgres:18-alpine -c shared_buffers=16MB -c max_connections=24)
+trap 'docker stop -t 4 "$id" >/dev/null' EXIT
+for i in {1..60};do if docker exec "$id" pg_isready -h 127.0.0.1 -U postgres -q;then break;fi;sleep 1;done
+port=$(docker port "$id" 5432/tcp|cut -d: -f2)
+export DATABASE_URL="postgres://postgres:$pass@127.0.0.1:$port/postgres"
+export EXECUTION_TEST_DATABASE_URL="$DATABASE_URL"
+bun -e 'import {SQL} from "bun";import {executionPostgresMigrations} from "./src";const pg=new SQL(process.env.DATABASE_URL);for(const migration of executionPostgresMigrations())await pg.unsafe(migration.sql).simple();await pg.close()'
+bun test

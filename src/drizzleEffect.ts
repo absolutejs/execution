@@ -1,3 +1,4 @@
+import { protectClaims } from "./dispatch";
 import {
   gt,
   and,
@@ -33,7 +34,7 @@ const withoutLease = (record: EffectRecord) => {
   const { leaseExpiresAt, leaseOwner, ...value } = record;
   void leaseExpiresAt;
   void leaseOwner;
-  return value;
+  return { ...value, dispatch: undefined };
 };
 const attemptRecord = (
   row: Tables["attempts"]["$inferSelect"],
@@ -88,7 +89,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
         )
         .for("update")
         .limit(1);
-      if (!row) return false;
+      if (!row || (row.lease_expires_at ?? 0) <= now) return false;
       const next: EffectRecord = {
         ...withoutLease(effectRecord(row)),
         ...update,
@@ -158,7 +159,31 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
     return updated ? effectRecord(updated) : undefined;
   };
 
-  return {
+  return protectClaims({
+    durable: true,
+    updateDispatch: (id, change) =>
+      db.transaction(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(effects)
+          .where(eq(effects.effect_id, id))
+          .for("update")
+          .limit(1);
+        if (!row) return false;
+        const next = change(effectRecord(row));
+        if (!next) return false;
+        await tx
+          .update(effects)
+          .set({
+            data: encodedJsonb(next),
+            status: next.status,
+            updated_at: next.updatedAt,
+            lease_owner: next.leaseOwner ?? null,
+            lease_expires_at: next.leaseExpiresAt ?? null,
+          })
+          .where(eq(effects.effect_id, id));
+        return true;
+      }),
     enqueue: (effect) =>
       db.transaction(async (transaction) => {
         const inserted = await transaction
@@ -225,7 +250,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           )
           .for("update")
           .limit(1);
-        if (!row) return false;
+        if (!row || (row.lease_expires_at ?? 0) <= now) return false;
         const next = {
           ...effectRecord(row),
           leaseExpiresAt: now + leaseMs,
@@ -307,6 +332,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
         if (!row) return false;
         const next: EffectRecord = {
           ...withoutLease(effectRecord(row)),
+          dispatch: effectRecord(row).dispatch,
           ...update,
           status: "unknown",
           updatedAt: now,
@@ -379,41 +405,6 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           .where(eq(attempts.effect_id, effectId))
           .orderBy(attempts.started_at)
       ).map(attemptRecord),
-    reconcile: (effectId, update, now) =>
-      db.transaction(async (transaction) => {
-        const [row] = await transaction
-          .select()
-          .from(effects)
-          .where(
-            and(eq(effects.effect_id, effectId), eq(effects.status, "unknown")),
-          )
-          .for("update")
-          .limit(1);
-        if (!row) return false;
-        const next = {
-          ...effectRecord(row),
-          ...update,
-          updatedAt: now,
-        };
-        return (
-          (
-            await transaction
-              .update(effects)
-              .set({
-                data: encodedJsonb(next),
-                status: update.status,
-                updated_at: now,
-              })
-              .where(
-                and(
-                  eq(effects.effect_id, effectId),
-                  eq(effects.status, "unknown"),
-                ),
-              )
-              .returning({ id: effects.effect_id })
-          ).length === 1
-        );
-      }),
     claimOutbox: (workerId, leaseMs, now) =>
       db.transaction(async (transaction) => {
         const [row] = await transaction
@@ -555,7 +546,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           )
           .for("update")
           .limit(1);
-        if (!row) return false;
+        if (!row || (row.lease_expires_at ?? 0) <= now) return false;
         const next: EffectRecord = {
           ...withoutLease(effectRecord(row)),
           ...(error === undefined ? {} : { error }),
@@ -590,6 +581,7 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           )
       ).map(reconciliationRecord),
     resolveUnknown: ({
+      expectedAuthorizationId,
       effectId,
       reconciliation,
       status,
@@ -611,8 +603,11 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           .limit(1);
         if (!row) return false;
         const base = effectRecord(row);
+        if (base.dispatch?.authorizationId !== expectedAuthorizationId)
+          return false;
         const next: EffectRecord = {
           ...base,
+          dispatch: undefined,
           ...update,
           status,
           updatedAt,
@@ -646,5 +641,5 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           });
         return true;
       }),
-  };
+  });
 };

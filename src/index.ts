@@ -1,4 +1,13 @@
 export {
+  ConfirmedNoEffectError,
+  reviewCompensation,
+  expireDispatch,
+  type AuthorizeDispatch,
+  type DispatchGrant,
+  type UpdateDispatch,
+  type DispatchState,
+} from "./dispatch";
+export {
   CheckpointYieldError,
   isCheckpointYieldError,
 } from "./checkpointYield";

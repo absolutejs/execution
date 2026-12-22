@@ -1,3 +1,8 @@
+import {
+  dispatch,
+  ConfirmedNoEffectError,
+  type AuthorizeDispatch,
+} from "./dispatch";
 import { classifyEffectFailure } from "./failurePolicy";
 import { isCheckpointYieldError } from "./checkpointYield";
 import type {
@@ -35,14 +40,16 @@ export class UnknownEffectOutcomeError extends Error {
  * queue-postgres owns worker leases, retries, delayed work, and dead letters. */
 export const createEffectWorker = ({
   handlers,
+  authorizeDispatch,
   isRetryableError,
   leaseMs = 30_000,
   maxAttempts = 5,
   now = Date.now,
   store,
-  workerId,
+  workerId: workerName,
 }: {
   handlers: Record<string, EffectHandler>;
+  authorizeDispatch: AuthorizeDispatch;
   isRetryableError?: EffectFailureClassifier;
   leaseMs?: number;
   maxAttempts?: number;
@@ -54,6 +61,9 @@ export const createEffectWorker = ({
   const effects = watchExecutionCalls("store", store, { prefix: "store." });
   return {
     runOnce: async () => {
+      const workerId = workerName + ":" + crypto.randomUUID();
+      if (!Number.isSafeInteger(leaseMs) || leaseMs < 1)
+        throw Error("Invalid lease");
       const effect = await effects.claim(workerId, leaseMs, now());
       if (!effect) return undefined;
       const handler = handlers[effect.handler];
@@ -92,15 +102,24 @@ export const createEffectWorker = ({
           "handlers",
           effect.handler,
           () =>
-            handler.execute(effect.input, {
-              actionId: effect.actionId,
-              effectId: effect.effectId,
-              idempotencyKey: effect.idempotencyKey,
-              inputDigest: effect.inputDigest,
-              ...(effect.runId ? { runId: effect.runId } : {}),
-              signal: controller.signal,
-              tenantId: effect.tenantId,
-            }),
+            dispatch(
+              effects,
+              effect,
+              "execute",
+              authorizeDispatch,
+              now,
+              controller.signal,
+              (guarded) =>
+                handler.execute(effect.input, {
+                  actionId: effect.actionId,
+                  effectId: effect.effectId,
+                  idempotencyKey: effect.idempotencyKey,
+                  inputDigest: effect.inputDigest,
+                  ...(effect.runId ? { runId: effect.runId } : {}),
+                  signal: guarded,
+                  tenantId: effect.tenantId,
+                }),
+            ),
           undefined,
           isCheckpointYieldError,
         );
@@ -136,6 +155,13 @@ export const createEffectWorker = ({
                 "Provider returned but local completion could not be confirmed",
               )
             : caught;
+        if (
+          !(error instanceof ConfirmedNoEffectError) &&
+          !(error instanceof UnknownEffectOutcomeError)
+        )
+          error = new UnknownEffectOutcomeError(
+            "Dispatch outcome requires review",
+          );
         const classification =
           error instanceof UnknownEffectOutcomeError
             ? { retryable: false }
@@ -146,7 +172,9 @@ export const createEffectWorker = ({
             { cause: classification.error },
           );
         const message =
-          error instanceof Error ? error.message : "Effect failed";
+          error instanceof ConfirmedNoEffectError
+            ? "Confirmed not applied"
+            : "Dispatch outcome requires review";
         const unknown = error instanceof UnknownEffectOutcomeError;
         const reconciliationReference =
           error instanceof UnknownEffectOutcomeError

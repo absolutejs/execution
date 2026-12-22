@@ -6,11 +6,12 @@
       "name": "@absolutejs/execution",
       "dependencies": {
         "@absolutejs/agent-conformance": "0.16.0",
+        "@absolutejs/billing": "^0.27.0",
         "@absolutejs/manifest": "^0.10.0",
         "typebox": "^1.4.8",
       },
       "devDependencies": {
-        "@absolutejs/agent-runtime": "0.3.1",
+        "@absolutejs/agent-runtime": "0.4.0",
         "@absolutejs/changelog": "^0.9.1",
         "@absolutejs/health": "0.7.0",
         "@absolutejs/queue": "0.10.3",
@@ -21,7 +22,7 @@
         "typescript": "5.8.3",
       },
       "peerDependencies": {
-        "@absolutejs/agent-runtime": ">=0.3.0 <0.4.0",
+        "@absolutejs/agent-runtime": ">=0.4.0 <0.5.0",
         "@absolutejs/health": ">=0.6.0 <0.8.0",
         "drizzle-orm": ">=1.0.0-rc.6 <2",
       },
@@ -33,9 +34,13 @@
   "packages": {
     "@absolutejs/agent-conformance": ["@absolutejs/agent-conformance@0.16.0", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" } }, "sha512-P2WwU+uKrjG4E4tim6zst+qi44icD5dsX72gyuzNvQjQV10O6GtN7tpYcgKMdtAgI1AdNXr38CIzi8B0LucwXQ=="],
 
-    "@absolutejs/agent-runtime": ["@absolutejs/agent-runtime@0.3.1", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0", "drizzle-orm": ">=1.0.0-rc.6 <2" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-8LQawbShSBmiGgqc3TmevVqT8tmgDV8VCDfI72AuKlxjemWVU8ICBrCJGKRQkY7tA6kjT5nwO9QkY/qGQbzYuw=="],
+    "@absolutejs/agent-runtime": ["@absolutejs/agent-runtime@0.4.0", "", { "dependencies": { "@absolutejs/billing": "^0.27.0", "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0", "drizzle-orm": ">=1.0.0-rc.6 <2" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-kYrzNroLwcRGqmS4gbhx7gLJJe/hxSLj7ynOCPOCg3GlKIF1xYst1Tj93G6Gi9Y50HcrszxPQ2xdnzeyjXygrA=="],
+
+    "@absolutejs/billing": ["@absolutejs/billing@0.27.0", "", { "dependencies": { "@absolutejs/egress": "0.4.2", "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0", "vue": "^3.5.0" }, "optionalPeers": ["@absolutejs/health", "vue"] }, "sha512-+cf7P6IYUvX6BT9Ee9XENVnVdwAY7XsG2vRbLE3R3sWH4Jd35jrRWop0JN3LQ/MwPa4h8rQvhFSsbZFQ6uQW1Q=="],
 
     "@absolutejs/changelog": ["@absolutejs/changelog@0.9.1", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-IwTgqv/kf8jIdOQnQJaBvdo0a+fBy8jxdKf5dVXwXcEKxtIO7DH5Nssg1hR0alOBksw4vxn8WlLTa4qpvg7UaA=="],
+
+    "@absolutejs/egress": ["@absolutejs/egress@0.4.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-hGeC7hJs7PNCUf3QIZo4vEi8TaTIgUWMJSiOqJOsoy1UC5zCQeZXCPJ0pqTARuWMwHYMX3e24xJBVbEwWouFbQ=="],
 
     "@absolutejs/handoff": ["@absolutejs/handoff@0.1.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" } }, "sha512-Gp6/JAqKQbKESDm/3QLDh9t7QPbllz7u/vgmXrIR3WrPFAlAGOyjOwFLtRlR2xpFiqYv9tODi1NcJENsFoWK1Q=="],
 

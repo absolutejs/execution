@@ -1,3 +1,5 @@
+import { ConfirmedNoEffectError } from "../src";
+import { testDispatch } from "./testDispatch";
 import { expect, test } from "bun:test";
 import {
   createMemoryEffectStore,
@@ -40,7 +42,7 @@ for (const mode of ["queue", "standalone"] as const) {
           : retained;
       let calls = 0,
         classifications = 0;
-      const original = new Error("original rejection");
+      const original = new ConfirmedNoEffectError("verified");
       const handlers = {
         send: {
           execute: async () => {
@@ -59,6 +61,7 @@ for (const mode of ["queue", "standalone"] as const) {
         return scenario === "retryable";
       };
       const options = {
+        authorizeDispatch: testDispatch,
         handlers,
         store,
         now: () => 1,
@@ -96,7 +99,7 @@ for (const mode of ["queue", "standalone"] as const) {
             : "unknown";
       expect((await store.get("e"))?.status).toBe(status);
       if (scenario === "terminal")
-        expect((await store.get("e"))?.error).toBe("original rejection");
+        expect((await store.get("e"))?.error).toBe("Confirmed not applied");
       if (scenario === "unknown" || scenario === "commit")
         expect(classifications).toBe(0);
       if (status === "dead_letter" || status === "unknown") {

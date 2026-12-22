@@ -11,11 +11,12 @@ export type EffectStatus =
   | "failed"
   | "unknown"
   | "dead_letter"
+  | "compensation_unknown"
   | "compensating"
   | "compensation_failed"
   | "compensated";
 
-export type EffectRecord = {
+export type EffectRecord = import("./dispatch").DispatchState & {
   actionId: string;
   attempts: number;
   availableAt: number;
@@ -93,6 +94,8 @@ export type EffectOutboxRecord = {
 };
 
 export type EffectStore = {
+  readonly durable: boolean;
+  updateDispatch: import("./dispatch").UpdateDispatch;
   enqueue: (effect: EffectRecord) => Promise<boolean>;
   claim: (
     workerId: string,
@@ -150,15 +153,6 @@ export type EffectStore = {
     tenantId?: string;
   }) => Promise<EffectRecord[]>;
   listAttempts: (effectId: string) => Promise<EffectAttempt[]>;
-  reconcile: (
-    effectId: string,
-    update: {
-      error?: string;
-      result?: unknown;
-      status: "pending" | "succeeded" | "dead_letter";
-    },
-    now: number,
-  ) => Promise<boolean>;
   claimOutbox: (
     workerId: string,
     leaseMs: number,
@@ -175,7 +169,7 @@ export type EffectStore = {
   ) => Promise<void>;
   /** Claims a succeeded (or failed-to-compensate) effect for compensation
    * with a lease of `leaseMs` (default 5 min). A compensation whose lease
-   * expired, because its worker stopped, can be claimed again. */
+   * expired can be reclaimed only before dispatch. */
   startCompensation: (
     effectId: string,
     workerId: string,
@@ -198,6 +192,8 @@ export type EffectRecoveryStore = Pick<
     effectId: string,
   ) => Promise<EffectReconciliationRecord[]>;
   resolveUnknown: (input: {
+    expectedAuthorizationId?: string;
+    notApplied?: boolean;
     effectId: string;
     error?: string;
     reconciliation: EffectReconciliationRecord;

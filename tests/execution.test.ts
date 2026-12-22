@@ -1,3 +1,4 @@
+import { testDispatch } from "./testDispatch";
 import { describe, expect, test } from "bun:test";
 import {
   createAgentRuntime,
@@ -42,6 +43,7 @@ describe("standalone effect worker", () => {
     await store.enqueue(effect("e1"));
     let calls = 0;
     const worker = createEffectWorker({
+      authorizeDispatch: testDispatch,
       handlers: { send: { execute: async () => ({ calls: ++calls }) } },
       now: () => 1,
       store,
@@ -56,6 +58,7 @@ describe("standalone effect worker", () => {
     const store = createMemoryEffectStore();
     await store.enqueue(effect("e2"));
     const worker = createEffectWorker({
+      authorizeDispatch: testDispatch,
       handlers: {
         send: {
           execute: async () => {
@@ -70,11 +73,25 @@ describe("standalone effect worker", () => {
     await worker.runOnce();
     expect((await store.get("e2"))?.status).toBe("unknown");
     expect(
-      await store.reconcile(
-        "e2",
-        { result: { providerId: "p" }, status: "succeeded" },
-        2,
-      ),
+      await store.resolveUnknown({
+        expectedAuthorizationId: (await store.get("e2"))?.dispatch
+          ?.authorizationId,
+        effectId: "e2",
+        result: { providerId: "p" },
+        status: "succeeded",
+        updatedAt: 2,
+        reconciliation: {
+          effectId: "e2",
+          actorId: "operator",
+          tenantId: "tenant-1",
+          reconciliationId: "r",
+          source: "operator",
+          resolution: "confirmed_succeeded",
+          createdAt: 2,
+          evidenceReference: "receipt",
+          note: "verified",
+        },
+      }),
     ).toBe(true);
   });
 });
@@ -101,6 +118,7 @@ describe("queue bridge and transactional outbox", () => {
     expect(jobs[0]?.idempotencyKey).toBe("effect:queued-1");
 
     const handler = createExecutionQueueHandler({
+      authorizeDispatch: testDispatch,
       handlers: { send: { execute: async () => ({ providerId: "p1" }) } },
       now: () => 2,
       store,
@@ -127,6 +145,7 @@ describe("queue bridge and transactional outbox", () => {
       succeed: async () => false,
     };
     const handler = createExecutionQueueHandler({
+      authorizeDispatch: testDispatch,
       handlers: {
         send: {
           execute: async () => ({
@@ -197,6 +216,7 @@ describe("queue bridge and transactional outbox", () => {
     const registry = createJobRegistry(executionJobs).on(
       "absolutejs.execution.effect",
       createExecutionQueueHandler({
+        authorizeDispatch: testDispatch,
         handlers: { send: { execute: async () => "delivered" } },
         store: effects,
       }),
@@ -231,6 +251,7 @@ test("compensation is explicit, idempotency-scoped, and recorded", async () => {
   let key = "";
   expect(
     await compensateEffect({
+      authorizeDispatch: testDispatch,
       effectId: "comp-1",
       handlers: {
         send: {
@@ -250,59 +271,68 @@ test("compensation is explicit, idempotency-scoped, and recorded", async () => {
   expect((await store.listAttempts("comp-1"))[0]?.kind).toBe("compensate");
 });
 
-test("bridges a runtime wait to one tenant-fenced durable effect", async () => {
-  let clock = 0;
-  const effects = createMemoryEffectStore();
-  const runtime = createAgentRuntime({
-    driver: {
-      next: async ({ steps }) =>
-        steps.some(({ kind }) => kind === "effect.completed")
-          ? { output: { ok: true }, type: "complete" }
-          : {
-              idempotencyKey: "simulate-1",
-              input: { plan: "preview" },
-              name: "simulation.complete",
-              type: "effect",
-            },
-    },
-    effects: createAgentRuntimeEffectExecutor({
-      authorize: async () => ({
-        actionId: "action-simulate-1",
-        inputDigest: "sha256:simulate-1",
+for (const cancel of [true, false])
+  test("bridges a runtime wait, cancel=" + cancel, async () => {
+    let clock = 0;
+    const effects = createMemoryEffectStore();
+    const runtime = createAgentRuntime({
+      driverSpend: () => ({ kind: "no-cost" }),
+      driver: {
+        next: async ({ steps }) =>
+          steps.some(({ kind }) => kind === "effect.completed")
+            ? { output: { ok: true }, type: "complete" }
+            : {
+                idempotencyKey: "simulate-1",
+                input: { plan: "preview" },
+                name: "simulation.complete",
+                type: "effect",
+              },
+      },
+      effects: createAgentRuntimeEffectExecutor({
+        authorize: async () => ({
+          actionId: "action-simulate-1",
+          inputDigest: "sha256:simulate-1",
+        }),
+        now: () => clock,
+        store: { ...effects, durable: true },
       }),
       now: () => clock,
-      store: effects,
-    }),
-    now: () => clock,
-    store: createMemoryAgentRuntimeStore(),
-  });
-  const run = await runtime.start({
-    actor: { agentId: "agent-1", tenantId: "tenant-1", userId: "user-1" },
-    agent: {
-      descriptorDigest: "sha256:agent",
-      descriptorId: "https://agent.example/descriptor",
-      descriptorVersion: "1.0.0",
-    },
-    goal: "Preview",
-    input: {},
-  });
-  expect((await runtime.workOne("runtime-1"))?.status).toBe("waiting");
-  expect(await effects.list({ limit: 10, tenantId: "tenant-2" })).toEqual([]);
-  const [pending] = await effects.list({ limit: 10, tenantId: "tenant-1" });
-  expect(pending?.runId).toBe(run.id);
-  await createEffectWorker({
-    handlers: {
-      "simulation.complete": {
-        execute: async () => ({ simulated: true }),
+      store: createMemoryAgentRuntimeStore(),
+    });
+    const run = await runtime.start({
+      actor: { agentId: "agent-1", tenantId: "tenant-1", userId: "user-1" },
+      agent: {
+        descriptorDigest: "sha256:agent",
+        descriptorId: "https://agent.example/descriptor",
+        descriptorVersion: "1.0.0",
       },
-    },
-    now: () => clock,
-    store: effects,
-    workerId: "effect-1",
-  }).runOnce();
-  clock = 1_001;
-  expect((await runtime.workOne("runtime-2"))?.status).toBe("completed");
-});
+      goal: "Preview",
+      input: {},
+    });
+    expect((await runtime.workOne("runtime-1"))?.status).toBe("waiting");
+    expect(await effects.list({ limit: 10, tenantId: "tenant-2" })).toEqual([]);
+    const [pending] = await effects.list({ limit: 10, tenantId: "tenant-1" });
+    expect(pending?.runId).toBe(run.id);
+    if (cancel) {
+      await runtime.cancel(run.id, { tenantId: "tenant-1", userId: "user-1" });
+      expect(await effects.claim("w", 1000, clock)).toBeUndefined();
+      expect((await effects.get(pending!.effectId))?.notApplied).toBe(true);
+      return;
+    }
+    await createEffectWorker({
+      authorizeDispatch: testDispatch,
+      handlers: {
+        "simulation.complete": {
+          execute: async () => ({ simulated: true }),
+        },
+      },
+      now: () => clock,
+      store: effects,
+      workerId: "effect-1",
+    }).runOnce();
+    clock = 1_001;
+    expect((await runtime.workOne("runtime-2"))?.status).toBe("completed");
+  });
 
 test("queue handler renews a long-running effect and stops renewing after completion", async () => {
   const base = createMemoryEffectStore();
@@ -316,6 +346,7 @@ test("queue handler renews a long-running effect and stops renewing after comple
     },
   };
   const handler = createExecutionQueueHandler({
+    authorizeDispatch: testDispatch,
     store,
     leaseMs: 60,
     heartbeatMs: 10,
@@ -360,6 +391,7 @@ for (const mode of ["lost", "error", "abort"] as const) {
       },
     };
     const handler = createExecutionQueueHandler({
+      authorizeDispatch: testDispatch,
       store,
       leaseMs: 60,
       heartbeatMs: 5,
@@ -418,6 +450,7 @@ for (const completion of ["lease-lost", "write-failed", "ack-lost"] as const) {
       },
     };
     const handler = createExecutionQueueHandler({
+      authorizeDispatch: testDispatch,
       handlers: {
         send: {
           execute: async () => {
@@ -452,6 +485,7 @@ test("standalone completion write failure requires reconciliation", async () => 
   await retained.enqueue(effect("standalone-write-failed"));
   let calls = 0;
   const worker = createEffectWorker({
+    authorizeDispatch: testDispatch,
     handlers: { send: { execute: async () => ++calls } },
     store: {
       ...retained,

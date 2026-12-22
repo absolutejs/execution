@@ -398,6 +398,10 @@ describe("installed effect adapter execution bridge", () => {
     };
     const handler = createEffectAdapterExecutionHandler({
       driver: compensatedDriver,
+      reputation: async ({ operation }) => {
+        events.push(operation);
+        return true;
+      },
       installations: installationRegistry(async () => spendingAuthorization),
       refundSettlement: async ({ result }) => {
         events.push("settlement-refund");
@@ -425,8 +429,10 @@ describe("installed effect adapter execution bridge", () => {
     if (!handler.compensate) throw new Error("missing compensation handler");
     await handler.compensate(result, spendingContext);
     expect(events).toEqual([
+      "execute",
       "provider",
       "settlement",
+      "compensate",
       "provider-compensation",
       "settlement-refund",
     ]);
@@ -456,4 +462,29 @@ describe("installed effect adapter execution bridge", () => {
     expect(authorizations).toBe(0);
     expect(resolutions).toBe(0);
   });
+});
+test("denies withdrawn authorization and low reputation after credential lookup", async () => {
+  let sends = 0;
+  for (const withdraw of [true, false]) {
+    let revoked = false;
+    const h = createEffectAdapterExecutionHandler({
+      driver: driver(async () => {
+        sends++;
+        return { sent: true };
+      }),
+      installations: installationRegistry(async () => {
+        if (revoked) throw Error("revoked");
+        return authorization;
+      }),
+      resolveCredential: async () => {
+        revoked = withdraw;
+        return "secret";
+      },
+      reputation: async (req) => req.operation === "execute" && withdraw,
+    });
+    await expect(h.execute(input, context(INPUT_DIGEST))).rejects.toThrow(
+      withdraw ? "revoked" : "reputation",
+    );
+  }
+  expect(sends).toBe(0);
 });

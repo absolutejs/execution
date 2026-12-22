@@ -33,8 +33,15 @@ const certificate = async (
   adapterVersion: value.version,
   certificate: await createAgentCertification({
     issuedAt,
-    reports: completeAdapterReports(),
-    subject: { name: value.adapterId, version: value.version },
+    issuer: "test",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    evidenceReference: "drill:record-hash",
+    reports: completeAdapterReports(Date.parse(issuedAt)),
+    subject: {
+      descriptorDigest: await effectAdapterDescriptorDigest(value),
+      name: value.adapterId,
+      version: value.version,
+    },
   }),
   descriptorDigest: await effectAdapterDescriptorDigest(value),
   evidenceReference: "drill:record-hash",
@@ -66,11 +73,15 @@ describe("effect adapter certification registry", () => {
     };
     const reason = "required_suite_missing_or_failed";
     await expect(registry.certify(legacy)).rejects.toThrow(reason);
-    await store.save({
-      ...(await store.get(value.adapterId))!,
-      active: true,
-      certification: legacy,
-    });
+    await store.save(
+      {
+        ...(await store.get(value.adapterId))!,
+        active: true,
+        certification: legacy,
+        updatedAt: (await store.get(value.adapterId))!.updatedAt + 1,
+      },
+      (await store.get(value.adapterId))!.updatedAt,
+    );
     expect((await registry.inventory())[0]).toMatchObject({
       active: true,
       eligible: false,
@@ -219,4 +230,81 @@ describe("effect adapter certification registry", () => {
       }),
     ).rejects.toThrow("secret alias is invalid");
   });
+});
+import {
+  createPostgresEffectAdapterRegistryStore,
+  type EffectAdapterRegistryStore,
+} from "../src";
+import { SQL } from "bun";
+async function race(store: EffectAdapterRegistryStore) {
+  const value = descriptor(),
+    start = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  let hold = false;
+  const r = createEffectAdapterRegistry({
+    store,
+    now: () => Date.parse("2026-07-20T01:00:00.000Z"),
+    verifyEvidence: async () => {
+      if (hold) {
+        start.resolve();
+        await resume.promise;
+      }
+      return true;
+    },
+  });
+  await r.register(value);
+  const old = await certificate(value);
+  await r.certify(old);
+  hold = true;
+  const paused = r.activate(value.adapterId);
+  await start.promise;
+  const changed = { ...value, title: "different" };
+  const digest = await r.register(changed);
+  resume.resolve();
+  await expect(paused).rejects.toThrow("Stale");
+  await expect(r.certify({ ...old, descriptorDigest: digest })).rejects.toThrow(
+    "binding",
+  );
+  expect(await store.get(value.adapterId)).toMatchObject({
+    active: false,
+    descriptor: changed,
+  });
+}
+test("delayed activation cannot replace a newer descriptor", () =>
+  race(createMemoryEffectAdapterRegistryStore()));
+const url = process.env.EXECUTION_TEST_DATABASE_URL;
+test.skipIf(!url)(
+  "postgres revision survives same millisecond updates",
+  async () => {
+    const db = new SQL(url!);
+    try {
+      await race(
+        createPostgresEffectAdapterRegistryStore({
+          client: {
+            async query<Row>(s: string, args: readonly unknown[] = []) {
+              return { rows: (await db.unsafe(s, [...args])) as Row[] };
+            },
+          },
+        }),
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+test("verification cannot run past expiry", async () => {
+  const value = descriptor(),
+    c = await certificate(value);
+  let now = Date.parse(c.certificate.issuedAt);
+  const r = createEffectAdapterRegistry({
+    store: createMemoryEffectAdapterRegistryStore(),
+    now: () => now,
+    verifyEvidence: async () => {
+      now += 100;
+      return true;
+    },
+    certificateMaxAgeMs: 100,
+  });
+  await r.register(value);
+  await expect(r.certify(c)).rejects.toThrow();
 });

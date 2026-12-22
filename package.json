@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/execution",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Crash-safe external effect execution for AI agents with a transactional outbox, queue integration, reconciliation, and compensation.",
   "type": "module",
   "license": "BUSL-1.1",
@@ -47,7 +47,7 @@
     "prepublishOnly": "bun run check:package"
   },
   "dependencies": {
-    "@absolutejs/agent-conformance": "0.16.0",
+    "@absolutejs/agent-conformance": "0.17.0",
     "@absolutejs/billing": "^0.27.0",
     "@absolutejs/manifest": "^0.10.0",
     "typebox": "^1.4.8"

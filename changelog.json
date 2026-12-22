@@ -5,6 +5,27 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"instruction": "Stop older writers, implement conditional store saves and recertify every adapter under Conformance 0.17.",
+						"manual": true
+					},
+					"summary": "Check current descriptor evidence and installation revisions before dispatch and compensation.",
+					"symbols": [
+						"createEffectAdapterRegistry",
+						"createEffectAdapterExecutionHandler",
+						"EffectAdapterInstallationStore",
+						"EffectAdapterConformanceCertificate",
+						"EffectAdapterRegistryStore"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.18.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Preserve cancellation while a provider outcome is under review and prevent requeue after verified non-application",
 					"symbols": [

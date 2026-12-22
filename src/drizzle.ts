@@ -1,3 +1,4 @@
+import { checkRevision } from "./adapterRegistry";
 import {
   and,
   asc,
@@ -154,35 +155,39 @@ export const createDrizzleEffectAdapterRegistryStore = <
           .from(adapterRegistry)
           .orderBy(adapterRegistry.adapter_id)
       ).map(registryRecord),
-    save: async (record) => {
-      await db
-        .insert(adapterRegistry)
-        .values({
-          active: record.active,
-          adapter_id: record.descriptor.adapterId,
-          certification: record.certification
-            ? encodedJsonb(record.certification)
-            : null,
-          descriptor: encodedJsonb(record.descriptor),
-          descriptor_digest: record.descriptorDigest,
-          registered_at: record.registeredAt,
-          updated_at: record.updatedAt,
-          version: record.descriptor.version,
-        })
-        .onConflictDoUpdate({
-          set: {
-            active: record.active,
-            certification: record.certification
-              ? encodedJsonb(record.certification)
-              : null,
-            descriptor: encodedJsonb(record.descriptor),
-            descriptor_digest: record.descriptorDigest,
-            registered_at: record.registeredAt,
-            updated_at: record.updatedAt,
-            version: record.descriptor.version,
-          },
-          target: adapterRegistry.adapter_id,
-        });
+    save: async (record, expected) => {
+      checkRevision(record.updatedAt, expected);
+      const values = {
+        active: record.active,
+        adapter_id: record.descriptor.adapterId,
+        certification: record.certification
+          ? encodedJsonb(record.certification)
+          : null,
+        descriptor: encodedJsonb(record.descriptor),
+        descriptor_digest: record.descriptorDigest,
+        registered_at: record.registeredAt,
+        updated_at: record.updatedAt,
+        version: record.descriptor.version,
+      };
+      const rows =
+        expected === null
+          ? await db
+              .insert(adapterRegistry)
+              .values(values)
+              .onConflictDoNothing()
+              .returning({ id: adapterRegistry.adapter_id })
+          : await db
+              .update(adapterRegistry)
+              .set(values)
+              .where(
+                and(
+                  eq(adapterRegistry.adapter_id, values.adapter_id),
+                  eq(adapterRegistry.updated_at, expected),
+                ),
+              )
+              .returning({ id: adapterRegistry.adapter_id });
+      if (rows.length !== 1)
+        throw new Error("Stale adapter revision or tenant mismatch");
     },
   };
 };
@@ -224,38 +229,39 @@ export const createDrizzleEffectAdapterInstallationStore = <
             installations.installation_id,
           )
       ).map(installationRecord),
-    save: async (record) => {
-      const rows = await db
-        .insert(installations)
-        .values({
-          adapter_id: record.adapterId,
-          adapter_version: record.adapterVersion,
-          descriptor_digest: record.descriptorDigest,
-          enabled: record.enabled,
-          installation_id: record.installationId,
-          installed_at: record.installedAt,
-          policy: encodedJsonb(record.policy),
-          tenant_id: record.tenantId,
-          updated_at: record.updatedAt,
-        })
-        .onConflictDoUpdate({
-          set: {
-            adapter_id: record.adapterId,
-            adapter_version: record.adapterVersion,
-            descriptor_digest: record.descriptorDigest,
-            enabled: record.enabled,
-            installed_at: record.installedAt,
-            policy: encodedJsonb(record.policy),
-            updated_at: record.updatedAt,
-          },
-          setWhere: eq(installations.tenant_id, record.tenantId),
-          target: installations.installation_id,
-        })
-        .returning({ id: installations.installation_id });
+    save: async (record, expected) => {
+      checkRevision(record.updatedAt, expected);
+      const values = {
+        adapter_id: record.adapterId,
+        adapter_version: record.adapterVersion,
+        descriptor_digest: record.descriptorDigest,
+        enabled: record.enabled,
+        installation_id: record.installationId,
+        installed_at: record.installedAt,
+        policy: encodedJsonb(record.policy),
+        tenant_id: record.tenantId,
+        updated_at: record.updatedAt,
+      };
+      const rows =
+        expected === null
+          ? await db
+              .insert(installations)
+              .values(values)
+              .onConflictDoNothing()
+              .returning({ id: installations.installation_id })
+          : await db
+              .update(installations)
+              .set(values)
+              .where(
+                and(
+                  eq(installations.tenant_id, record.tenantId),
+                  eq(installations.installation_id, values.installation_id),
+                  eq(installations.updated_at, expected),
+                ),
+              )
+              .returning({ id: installations.installation_id });
       if (rows.length !== 1)
-        throw new EffectAdapterInstallationError(
-          "Installation identity belongs to another tenant",
-        );
+        throw new Error("Stale adapter revision or tenant mismatch");
     },
   };
 };

@@ -1,3 +1,7 @@
+import {
+  checkRevision,
+  effectAdapterDescriptorDigest,
+} from "./adapterRegistry";
 import type {
   EffectAdapterDescriptor,
   EffectAdapterRegistryPosture,
@@ -47,7 +51,10 @@ export type EffectAdapterInstallationStore = {
   list: (input?: {
     tenantId?: string;
   }) => Promise<EffectAdapterInstallationRecord[]>;
-  save: (record: EffectAdapterInstallationRecord) => Promise<void>;
+  save: (
+    record: EffectAdapterInstallationRecord,
+    expected: number | null,
+  ) => Promise<void>;
 };
 
 export type EffectAdapterInstallationRegistry = {
@@ -204,18 +211,23 @@ export const createMemoryEffectAdapterInstallationStore =
     return {
       get: async (tenantId, installationId) => {
         const record = records.get(installationId);
-        return record?.tenantId === tenantId ? record : undefined;
+        return record?.tenantId === tenantId
+          ? structuredClone(record)
+          : undefined;
       },
       list: async (input) =>
-        [...records.values()].filter(
+        structuredClone([...records.values()]).filter(
           ({ tenantId }) => !input?.tenantId || tenantId === input.tenantId,
         ),
-      save: async (record) => {
+      save: async (record, expected) => {
+        checkRevision(record.updatedAt, expected);
         const existing = records.get(record.installationId);
         if (existing && existing.tenantId !== record.tenantId)
           throw new EffectAdapterInstallationError(
-            "Installation identity belongs to another tenant",
+            "Stale revision or installation identity belongs to another tenant",
           );
+        if ((existing?.updatedAt ?? null) !== expected)
+          throw new EffectAdapterInstallationError("Stale installation");
         records.set(record.installationId, structuredClone(record));
       },
     };
@@ -293,6 +305,7 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
         : undefined;
     },
     list: async (input) => {
+      input = structuredClone(input);
       const result = input?.tenantId
         ? await options.client.query(
             `SELECT ${columns} FROM ${namespace}.adapter_installations WHERE tenant_id = $1 ORDER BY adapter_id, installation_id`,
@@ -305,11 +318,12 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
         parseInstallation(row as Parameters<typeof parseInstallation>[0]),
       );
     },
-    save: async (record) => {
+    save: async (record, expected) => {
+      checkRevision(record.updatedAt, expected);
       const result = await options.client.query(
         `INSERT INTO ${namespace}.adapter_installations
           (installation_id, tenant_id, adapter_id, adapter_version, descriptor_digest, policy, enabled, installed_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9)
+         SELECT $1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9 WHERE $10::bigint IS NULL OR EXISTS (SELECT 1 FROM ${namespace}.adapter_installations WHERE installation_id=$1 AND updated_at=$10)
          ON CONFLICT (installation_id) DO UPDATE SET
           adapter_id = excluded.adapter_id,
           adapter_version = excluded.adapter_version,
@@ -318,7 +332,7 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
           enabled = excluded.enabled,
           installed_at = excluded.installed_at,
           updated_at = excluded.updated_at
-         WHERE ${namespace}.adapter_installations.tenant_id = excluded.tenant_id
+         WHERE ${namespace}.adapter_installations.tenant_id = excluded.tenant_id AND ${namespace}.adapter_installations.updated_at=$10
          RETURNING installation_id`,
         [
           record.installationId,
@@ -330,11 +344,12 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
           record.enabled,
           record.installedAt,
           record.updatedAt,
+          expected,
         ],
       );
       if (result.rows.length !== 1)
         throw new EffectAdapterInstallationError(
-          "Installation identity belongs to another tenant",
+          "Stale revision or installation identity belongs to another tenant",
         );
     },
   };
@@ -435,20 +450,13 @@ export const createEffectAdapterInstallationRegistry = (options: {
 
   return {
     authorize: async (input) => {
+      input = structuredClone(input);
       const record = await requireReady(input.tenantId, input.installationId);
       if (!record.enabled)
         throw new EffectAdapterInstallationError("Installation is disabled");
       if (!record.policy.effects.includes(input.effect))
         throw new EffectAdapterInstallationError(
           "Effect is outside installation scope",
-        );
-      const adapter = await options.adapters.authorize(
-        record.adapterId,
-        input.effect,
-      );
-      if (adapter.destinations.length > 0 && !input.destination)
-        throw new EffectAdapterInstallationError(
-          "Effect destination is required",
         );
       if (
         input.destination &&
@@ -496,15 +504,37 @@ export const createEffectAdapterInstallationRegistry = (options: {
             "Effect spend mandate is unavailable",
           );
       }
+      const adapter = await options.adapters.authorize(
+        record.adapterId,
+        input.effect,
+      );
+      if (adapter.destinations.length > 0 && !input.destination)
+        throw new EffectAdapterInstallationError(
+          "Effect destination is required",
+        );
       const credentials = record.policy.credentials.filter(
         ({ destination }) =>
           !input.destination || destination === input.destination,
       );
+      if (
+        (await effectAdapterDescriptorDigest(adapter)) !==
+          record.descriptorDigest ||
+        (await requireRecord(record.tenantId, record.installationId))
+          .updatedAt !== record.updatedAt
+      )
+        throw new EffectAdapterInstallationError("Installation changed");
       return { adapter, credentials, installation: record };
     },
     disable: async (tenantId, installationId) => {
       const record = await requireRecord(tenantId, installationId);
-      await options.store.save({ ...record, enabled: false, updatedAt: now() });
+      await options.store.save(
+        {
+          ...record,
+          enabled: false,
+          updatedAt: Math.max(now(), record.updatedAt + 1),
+        },
+        record.updatedAt,
+      );
     },
     enable: async (tenantId, installationId) => {
       const {
@@ -517,12 +547,25 @@ export const createEffectAdapterInstallationRegistry = (options: {
           options.adapters.authorize(record.adapterId, effect),
         ),
       );
-      await options.store.save({ ...record, enabled: true, updatedAt: now() });
+      await options.store.save(
+        {
+          ...record,
+          enabled: true,
+          updatedAt: Math.max(now(), record.updatedAt + 1),
+        },
+        record.updatedAt,
+      );
     },
     inventory: async (input) =>
       Promise.all((await options.store.list(input)).map(evaluate)),
     put: async (input) => {
+      input = structuredClone(input);
       validateIdentity(input);
+      const existing = await options.store.get(
+        input.tenantId,
+        input.installationId,
+      );
+
       const adapter = await adapterPosture(input.adapterId);
       if (!adapter)
         throw new EffectAdapterInstallationError("Effect adapter not found");
@@ -556,10 +599,6 @@ export const createEffectAdapterInstallationRegistry = (options: {
         throw new EffectAdapterInstallationError(
           "Installation mandate is unavailable",
         );
-      const existing = await options.store.get(
-        input.tenantId,
-        input.installationId,
-      );
       if (
         existing &&
         (existing.adapterId !== input.adapterId ||
@@ -568,7 +607,7 @@ export const createEffectAdapterInstallationRegistry = (options: {
         throw new EffectAdapterInstallationError(
           "Installation identity cannot be reassigned",
         );
-      const timestamp = now();
+      const timestamp = Math.max(now(), (existing?.updatedAt ?? -1) + 1);
       const record: EffectAdapterInstallationRecord = {
         adapterId: input.adapterId,
         adapterVersion: adapter.descriptor.version,
@@ -580,7 +619,7 @@ export const createEffectAdapterInstallationRegistry = (options: {
         tenantId: input.tenantId,
         updatedAt: timestamp,
       };
-      await options.store.save(record);
+      await options.store.save(record, existing?.updatedAt ?? null);
       return record;
     },
   };

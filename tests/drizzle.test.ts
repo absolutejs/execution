@@ -99,13 +99,21 @@ test.skipIf(!databaseUrl)(
 
         const registry = createDrizzleEffectAdapterRegistryStore(transaction);
         const adapter = descriptor(`adapter-${suffix}`);
-        await registry.save({
-          active: false,
-          descriptor: adapter,
-          descriptorDigest: `descriptor-${suffix}`,
-          registeredAt: 1,
-          updatedAt: 1,
-        });
+        await registry.save(
+          {
+            active: false,
+            descriptor: adapter,
+            descriptorDigest: `descriptor-${suffix}`,
+            registeredAt: 1,
+            updatedAt: 1,
+          },
+          null,
+        );
+        const prior = (await registry.get(adapter.adapterId))!;
+        await registry.save({ ...prior, updatedAt: 2 }, 1);
+        await expect(
+          registry.save({ ...prior, updatedAt: 3 }, 1),
+        ).rejects.toThrow("Stale");
         expect((await registry.get(adapter.adapterId))?.descriptor).toEqual(
           adapter,
         );
@@ -113,26 +121,29 @@ test.skipIf(!databaseUrl)(
         const installations =
           createDrizzleEffectAdapterInstallationStore(transaction);
         const installationId = `installation-${suffix}`;
-        await installations.save({
-          adapterId: adapter.adapterId,
-          adapterVersion: adapter.version,
-          descriptorDigest: `descriptor-${suffix}`,
-          enabled: false,
-          installationId,
-          installedAt: 1,
-          policy: {
-            credentials: [],
-            destinations: [],
-            effects: ["simulation.complete"],
-            spend: {
-              currency: null,
-              mandateId: null,
-              maxMinorPerEffect: 0,
+        await installations.save(
+          {
+            adapterId: adapter.adapterId,
+            adapterVersion: adapter.version,
+            descriptorDigest: `descriptor-${suffix}`,
+            enabled: false,
+            installationId,
+            installedAt: 1,
+            policy: {
+              credentials: [],
+              destinations: [],
+              effects: ["simulation.complete"],
+              spend: {
+                currency: null,
+                mandateId: null,
+                maxMinorPerEffect: 0,
+              },
             },
+            tenantId,
+            updatedAt: 1,
           },
-          tenantId,
-          updatedAt: 1,
-        });
+          null,
+        );
         expect(
           (await installations.get(tenantId, installationId))?.tenantId,
         ).toBe(tenantId);

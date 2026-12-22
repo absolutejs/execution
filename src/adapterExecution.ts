@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { effectAdapterDescriptorDigest } from "./adapterRegistry";
 import type {
   EffectAdapterCredentialInstallation,
   EffectAdapterInstallationAuthorization,
@@ -308,6 +310,15 @@ const driverContext = (
 
 export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
   driver: EffectAdapterDriver<Input, Output>;
+  reputation?: (request: {
+    tenantId: string;
+    installationId: string;
+    subject: string;
+    version: string;
+    scope: string;
+    descriptorDigest: string;
+    operation: "execute" | "compensate";
+  }) => Promise<boolean>;
   installations: Pick<EffectAdapterInstallationRegistry, "authorize">;
   resolveCredential: (input: {
     adapterAlias: string;
@@ -339,25 +350,29 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
     return value;
   };
   const prepare = async (
+    operation: "execute" | "compensate",
     input: EffectAdapterExecutionEnvelope,
     context: EffectHandlerContext,
   ) => {
-    const authorization = await options.installations.authorize({
-      ...(input.destination ? { destination: input.destination } : {}),
-      effect: input.effect,
-      installationId: input.installationId,
-      ...(input.spendMinor === undefined
-        ? {}
-        : { spendMinor: input.spendMinor }),
-      ...(input.spendMinor !== undefined && input.spendMinor > 0
-        ? {
-            currency: input.currency,
-            mandateId: input.mandateId,
-            spendBinding: context.inputDigest,
-          }
-        : {}),
-      tenantId: context.tenantId,
-    });
+    context.signal.throwIfAborted();
+    const authorize = () =>
+      options.installations.authorize({
+        ...(input.destination ? { destination: input.destination } : {}),
+        effect: input.effect,
+        installationId: input.installationId,
+        ...(input.spendMinor === undefined
+          ? {}
+          : { spendMinor: input.spendMinor }),
+        ...(input.spendMinor !== undefined && input.spendMinor > 0
+          ? {
+              currency: input.currency,
+              mandateId: input.mandateId,
+              spendBinding: context.inputDigest,
+            }
+          : {}),
+        tenantId: context.tenantId,
+      });
+    const authorization = structuredClone(await authorize());
     assertDriverMatchesDescriptor(options.driver, authorization.adapter);
     if (
       authorization.adapter.idempotency.supported &&
@@ -373,6 +388,23 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
       tenantId: context.tenantId,
     });
 
+    const { adapter } = authorization;
+    if (
+      options.reputation !== undefined &&
+      (await options.reputation({
+        tenantId: context.tenantId,
+        installationId: input.installationId,
+        subject: adapter.adapterId,
+        version: adapter.version,
+        descriptorDigest: await effectAdapterDescriptorDigest(adapter),
+        scope: input.effect,
+        operation,
+      })) !== true
+    )
+      throw new EffectAdapterExecutionError("Adapter reputation denied");
+    if (!isDeepStrictEqual(authorization, await authorize()))
+      throw new EffectAdapterExecutionError("Adapter authorization changed");
+    context.signal.throwIfAborted();
     return {
       authorization,
       executionContext: driverContext(context, input, credentials),
@@ -380,6 +412,8 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
   };
   const handler: EffectHandler = {
     execute: async (value, context) => {
+      context = { ...context };
+      value = structuredClone(value);
       if (
         (await effectAdapterExecutionInputDigest(value)) !== context.inputDigest
       )
@@ -389,7 +423,12 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
       const input = parseEffectAdapterExecutionEnvelope(
         value,
       ) as EffectAdapterExecutionEnvelope<Input>;
-      const { authorization, executionContext } = await prepare(input, context);
+      const { authorization, executionContext } = await prepare(
+        "execute",
+        input,
+        context,
+      );
+      context.signal.throwIfAborted();
       const output = await recorded("execute", () =>
         options.driver.execute(input.payload, executionContext),
       );
@@ -462,8 +501,9 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
   };
   if (options.driver.compensate)
     handler.compensate = async (value, context) => {
+      context = { ...context };
       const result = resultEnvelope(
-        value,
+        structuredClone(value),
       ) as EffectAdapterExecutionResult<Output>;
       if (result.adapterId !== options.driver.adapterId)
         throw new EffectAdapterExecutionError(
@@ -487,7 +527,8 @@ export const createEffectAdapterExecutionHandler = <Input, Output>(options: {
         throw new EffectAdapterExecutionError(
           "The adapter driver can't compensate",
         );
-      const { executionContext } = await prepare(input, context);
+      const { executionContext } = await prepare("compensate", input, context);
+      context.signal.throwIfAborted();
       await recorded("compensate", () =>
         compensate(result.output, executionContext),
       );

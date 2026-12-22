@@ -1,5 +1,15 @@
+export function checkRevision(next: number, expected: number | null) {
+  if (
+    !Number.isSafeInteger(next) ||
+    next < 0 ||
+    (expected !== null && (!Number.isSafeInteger(expected) || next <= expected))
+  )
+    throw new Error("Invalid adapter revision");
+}
+const stale = () => new EffectAdapterActivationError("Stale adapter revision");
 import {
-  agentCertificationDigest,
+  currentAgentCertification,
+  type AgentCertification,
   passesExecutionAdapterConformance,
 } from "@absolutejs/agent-conformance";
 import type { ExecutionSqlClient } from "./postgres";
@@ -96,21 +106,7 @@ export type EffectAdapterDescriptor = {
   version: string;
 };
 
-export type EffectAdapterConformanceCertificate = {
-  digest: string;
-  issuedAt: string;
-  passed: boolean;
-  profile: string;
-  proof?: unknown;
-  reports: ReadonlyArray<{
-    failed: number;
-    passed: number;
-    results: ReadonlyArray<{ error?: string; name: string; passed: boolean }>;
-    suite: string;
-  }>;
-  subject: { name: string; version: string };
-};
-
+export type EffectAdapterConformanceCertificate = AgentCertification;
 export type EffectAdapterCertification = {
   adapterId: string;
   adapterVersion: string;
@@ -131,7 +127,10 @@ export type EffectAdapterRegistryRecord = {
 export type EffectAdapterRegistryStore = {
   get: (adapterId: string) => Promise<EffectAdapterRegistryRecord | undefined>;
   list: () => Promise<EffectAdapterRegistryRecord[]>;
-  save: (record: EffectAdapterRegistryRecord) => Promise<void>;
+  save: (
+    record: EffectAdapterRegistryRecord,
+    expected: number | null,
+  ) => Promise<void>;
 };
 
 export type EffectAdapterRegistryPosture = EffectAdapterRegistryRecord & {
@@ -142,7 +141,7 @@ export type EffectAdapterRegistryPosture = EffectAdapterRegistryRecord & {
 export class EffectAdapterActivationError extends Error {}
 
 const DEFAULT_CERTIFICATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
-const REQUIRED_PROFILE = "absolutejs-agent-first-1";
+const REQUIRED_PROFILE = "absolutejs-agent-first-2";
 const SECRET_ALIAS_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, item) =>
@@ -324,9 +323,15 @@ export const createMemoryEffectAdapterRegistryStore =
   (): EffectAdapterRegistryStore => {
     const records = new Map<string, EffectAdapterRegistryRecord>();
     return {
-      get: async (adapterId) => records.get(adapterId),
-      list: async () => [...records.values()],
-      save: async (record) => {
+      get: async (adapterId) => structuredClone(records.get(adapterId)),
+      list: async () => structuredClone([...records.values()]),
+      save: async (record, expected) => {
+        checkRevision(record.updatedAt, expected);
+        if (
+          (records.get(record.descriptor.adapterId)?.updatedAt ?? null) !==
+          expected
+        )
+          throw stale();
         records.set(record.descriptor.adapterId, structuredClone(record));
       },
     };
@@ -404,11 +409,12 @@ export const createPostgresEffectAdapterRegistryStore = (options: {
         parseRecord(row as Parameters<typeof parseRecord>[0]),
       );
     },
-    save: async (record) => {
-      await options.client.query(
+    save: async (record, expected) => {
+      checkRevision(record.updatedAt, expected);
+      const saved = await options.client.query(
         `INSERT INTO ${namespace}.adapter_registry
           (adapter_id, version, descriptor_digest, descriptor, certification, active, registered_at, updated_at)
-         VALUES ($1, $2, $3, $4::text::jsonb, $5::text::jsonb, $6, $7, $8)
+         SELECT $1, $2, $3, $4::text::jsonb, $5::text::jsonb, $6, $7, $8 WHERE $9::bigint IS NULL OR EXISTS (SELECT 1 FROM ${namespace}.adapter_registry WHERE adapter_id=$1 AND updated_at=$9)
          ON CONFLICT (adapter_id) DO UPDATE SET
           version = excluded.version,
           descriptor_digest = excluded.descriptor_digest,
@@ -416,7 +422,7 @@ export const createPostgresEffectAdapterRegistryStore = (options: {
           certification = excluded.certification,
           active = excluded.active,
           registered_at = excluded.registered_at,
-          updated_at = excluded.updated_at`,
+          updated_at = excluded.updated_at WHERE ${namespace}.adapter_registry.updated_at=$9 RETURNING adapter_id`,
         [
           record.descriptor.adapterId,
           record.descriptor.version,
@@ -426,8 +432,10 @@ export const createPostgresEffectAdapterRegistryStore = (options: {
           record.active,
           record.registeredAt,
           record.updatedAt,
+          expected,
         ],
       );
+      if (saved.rows.length !== 1) throw stale();
     },
   };
 };
@@ -443,7 +451,7 @@ export const createEffectAdapterRegistry = (options: {
   const now = options.now ?? Date.now;
   const maximumAge =
     options.certificateMaxAgeMs ?? DEFAULT_CERTIFICATE_MAX_AGE_MS;
-  if (!Number.isFinite(maximumAge) || maximumAge <= 0)
+  if (!Number.isSafeInteger(maximumAge) || maximumAge <= 0)
     throw new Error("Certificate maximum age must be positive");
 
   const posture = async (
@@ -453,38 +461,63 @@ export const createEffectAdapterRegistry = (options: {
     const certification = record.certification;
     if (!certification) reasons.push("certification_missing");
     if (certification) {
-      const issuedAt = Date.parse(certification.certificate.issuedAt);
-      if (
-        certification.adapterId !== record.descriptor.adapterId ||
-        certification.adapterVersion !== record.descriptor.version ||
-        certification.descriptorDigest !== record.descriptorDigest ||
-        certification.certificate.subject.name !==
-          record.descriptor.adapterId ||
-        certification.certificate.subject.version !== record.descriptor.version
-      )
-        reasons.push("certification_identity_mismatch");
-      if (
-        certification.certificate.profile !== REQUIRED_PROFILE ||
-        certification.certificate.passed !== true
-      )
-        reasons.push("certification_failed");
-      if (
-        certification.certificate.digest !==
-        (await agentCertificationDigest(certification.certificate))
-      )
-        reasons.push("certification_digest_invalid");
-      if (
-        !Number.isFinite(issuedAt) ||
-        issuedAt > now() ||
-        now() - issuedAt > maximumAge
-      )
-        reasons.push("certification_stale");
-      if (!passesExecutionAdapterConformance(certification.certificate.reports))
-        reasons.push("required_suite_missing_or_failed");
-      if ((await options.verifyEvidence(certification)) !== true)
+      try {
+        if (
+          (await effectAdapterDescriptorDigest(record.descriptor)) !==
+            record.descriptorDigest ||
+          certification.certificate.subject.descriptorDigest !==
+            record.descriptorDigest ||
+          certification.certificate.evidenceReference !==
+            certification.evidenceReference
+        )
+          reasons.push("certification_binding_invalid");
+
+        const issuedAt = Date.parse(certification.certificate.issuedAt);
+        if (
+          certification.adapterId !== record.descriptor.adapterId ||
+          certification.adapterVersion !== record.descriptor.version ||
+          certification.descriptorDigest !== record.descriptorDigest ||
+          certification.certificate.subject.name !==
+            record.descriptor.adapterId ||
+          certification.certificate.subject.version !==
+            record.descriptor.version
+        )
+          reasons.push("certification_identity_mismatch");
+        if (
+          certification.certificate.profile !== REQUIRED_PROFILE ||
+          certification.certificate.passed !== true
+        )
+          reasons.push("certification_failed");
+        if (
+          !Number.isFinite(issuedAt) ||
+          issuedAt > now() ||
+          now() - issuedAt > maximumAge
+        )
+          reasons.push("certification_stale");
+        if (
+          !passesExecutionAdapterConformance(certification.certificate.reports)
+        )
+          reasons.push("required_suite_missing_or_failed");
+        if (
+          !reasons.length &&
+          (await options.verifyEvidence(structuredClone(certification))) !==
+            true
+        )
+          reasons.push("evidence_unverified");
+        if (!certification.evidenceReference.trim())
+          reasons.push("evidence_reference_missing");
+        if (
+          !reasons.length &&
+          !(await currentAgentCertification(
+            certification.certificate,
+            now(),
+            maximumAge,
+          ))
+        )
+          reasons.push("certification_digest_invalid_or_expired");
+      } catch {
         reasons.push("evidence_unverified");
-      if (!certification.evidenceReference.trim())
-        reasons.push("evidence_reference_missing");
+      }
     }
     return { ...record, eligible: reasons.length === 0, reasons };
   };
@@ -498,6 +531,16 @@ export const createEffectAdapterRegistry = (options: {
       throw new EffectAdapterActivationError(
         `Effect adapter is not certifiable: ${evaluated.reasons.join(", ")}`,
       );
+    if ((await options.store.get(adapterId))?.updatedAt !== record.updatedAt)
+      throw stale();
+    if (
+      !(await currentAgentCertification(
+        record.certification!.certificate,
+        now(),
+        maximumAge,
+      ))
+    )
+      throw stale();
     return evaluated;
   };
 
@@ -508,7 +551,14 @@ export const createEffectAdapterRegistry = (options: {
         reasons: _reasons,
         ...record
       } = await requireEligible(adapterId);
-      await options.store.save({ ...record, active: true, updatedAt: now() });
+      await options.store.save(
+        {
+          ...record,
+          active: true,
+          updatedAt: Math.max(now(), record.updatedAt + 1),
+        },
+        record.updatedAt,
+      );
     },
     authorize: async (adapterId: string, effect: string) => {
       const record = await requireEligible(adapterId);
@@ -521,41 +571,57 @@ export const createEffectAdapterRegistry = (options: {
       return record.descriptor;
     },
     certify: async (certification: EffectAdapterCertification) => {
+      certification = structuredClone(certification);
       const record = await options.store.get(certification.adapterId);
       if (!record)
         throw new EffectAdapterActivationError("Effect adapter not found");
-      const candidate = { ...record, certification, updatedAt: now() };
+      const candidate = {
+        ...record,
+        certification,
+        updatedAt: Math.max(now(), record.updatedAt + 1),
+      };
       const evaluated = await posture(candidate);
       if (!evaluated.eligible)
         throw new EffectAdapterActivationError(
           `Effect adapter certification rejected: ${evaluated.reasons.join(", ")}`,
         );
-      await options.store.save(candidate);
+      await options.store.save(candidate, record.updatedAt);
     },
     deactivate: async (adapterId: string) => {
       const record = await options.store.get(adapterId);
       if (!record)
         throw new EffectAdapterActivationError("Effect adapter not found");
-      await options.store.save({ ...record, active: false, updatedAt: now() });
+      await options.store.save(
+        {
+          ...record,
+          active: false,
+          updatedAt: Math.max(now(), record.updatedAt + 1),
+        },
+        record.updatedAt,
+      );
     },
     inventory: async () =>
       Promise.all((await options.store.list()).map(posture)),
     register: async (descriptor: EffectAdapterDescriptor) => {
+      descriptor = structuredClone(descriptor);
       validateDescriptor(descriptor);
-      const descriptorDigest = await effectAdapterDescriptorDigest(descriptor);
       const existing = await options.store.get(descriptor.adapterId);
+      const descriptorDigest = await effectAdapterDescriptorDigest(descriptor);
       const changed = existing?.descriptorDigest !== descriptorDigest;
-      const timestamp = now();
-      await options.store.save({
-        active: changed ? false : (existing?.active ?? false),
-        ...(!changed && existing?.certification
-          ? { certification: existing.certification }
-          : {}),
-        descriptor,
-        descriptorDigest,
-        registeredAt: existing?.registeredAt ?? timestamp,
-        updatedAt: timestamp,
-      });
+      const timestamp = Math.max(now(), (existing?.updatedAt ?? -1) + 1);
+      await options.store.save(
+        {
+          active: changed ? false : (existing?.active ?? false),
+          ...(!changed && existing?.certification
+            ? { certification: existing.certification }
+            : {}),
+          descriptor,
+          descriptorDigest,
+          registeredAt: existing?.registeredAt ?? timestamp,
+          updatedAt: timestamp,
+        },
+        existing?.updatedAt ?? null,
+      );
       return descriptorDigest;
     },
   };

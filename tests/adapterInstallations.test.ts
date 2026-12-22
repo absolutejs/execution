@@ -69,8 +69,15 @@ const certification = async (descriptor: EffectAdapterDescriptor) => ({
   adapterVersion: descriptor.version,
   certificate: await createAgentCertification({
     issuedAt: new Date(NOW).toISOString(),
-    reports: completeAdapterReports(),
-    subject: { name: descriptor.adapterId, version: descriptor.version },
+    issuer: "test",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    evidenceReference: "drill:installation-test",
+    reports: completeAdapterReports(NOW),
+    subject: {
+      descriptorDigest: await effectAdapterDescriptorDigest(descriptor),
+      name: descriptor.adapterId,
+      version: descriptor.version,
+    },
   }),
   descriptorDigest: await effectAdapterDescriptorDigest(descriptor),
   evidenceReference: "drill:installation-test",
@@ -313,4 +320,62 @@ describe("tenant effect adapter installations", () => {
       }),
     ).rejects.toBeInstanceOf(EffectAdapterInstallationError);
   });
+});
+
+import { SQL } from "bun";
+import {
+  createPostgresEffectAdapterInstallationStore,
+  type EffectAdapterInstallationStore,
+} from "../src";
+async function disableWhileApproving(store: EffectAdapterInstallationStore) {
+  const registry = await activeAdapters(simulationDescriptor());
+  const blocked = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  const installations = createEffectAdapterInstallationRegistry({
+    store,
+    now: () => NOW,
+    verifyCredentialAlias: async () => true,
+    verifyMandate: async () => true,
+    adapters: {
+      ...registry,
+      authorize: async (id, effect) => {
+        blocked.resolve();
+        await resume.promise;
+        return registry.authorize(id, effect);
+      },
+    },
+  });
+  const tenantId = "tenant-race",
+    installationId = "installation-race";
+  await installations.put({
+    tenantId,
+    installationId,
+    policy: simulationPolicy,
+    adapterId: "simulation",
+  });
+  const enabling = installations.enable(tenantId, installationId);
+  await blocked.promise;
+  await installations.disable(tenantId, installationId);
+  resume.resolve();
+  await expect(enabling).rejects.toThrow();
+  expect((await store.get(tenantId, installationId))?.enabled).toBe(false);
+}
+test("disable fences delayed approval", () =>
+  disableWhileApproving(createMemoryEffectAdapterInstallationStore()));
+const url = process.env.EXECUTION_TEST_DATABASE_URL;
+test.skipIf(!url)("PostgreSQL disable fences delayed approval", async () => {
+  const db = new SQL(url!);
+  try {
+    await disableWhileApproving(
+      createPostgresEffectAdapterInstallationStore({
+        client: {
+          async query<Row>(s: string, args: readonly unknown[] = []) {
+            return { rows: (await db.unsafe(s, [...args])) as Row[] };
+          },
+        },
+      }),
+    );
+  } finally {
+    await db.close();
+  }
 });

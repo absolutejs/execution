@@ -271,7 +271,7 @@ test("compensation is explicit, idempotency-scoped, and recorded", async () => {
   expect((await store.listAttempts("comp-1"))[0]?.kind).toBe("compensate");
 });
 
-for (const cancel of [true, false])
+for (const cancel of [true, false, "unknown"] as const)
   test("bridges a runtime wait, cancel=" + cancel, async () => {
     let clock = 0;
     const effects = createMemoryEffectStore();
@@ -313,6 +313,48 @@ for (const cancel of [true, false])
     expect(await effects.list({ limit: 10, tenantId: "tenant-2" })).toEqual([]);
     const [pending] = await effects.list({ limit: 10, tenantId: "tenant-1" });
     expect(pending?.runId).toBe(run.id);
+    if (cancel === "unknown") {
+      const effectId = pending!.effectId;
+      await createEffectWorker({
+        authorizeDispatch: testDispatch,
+        store: effects,
+        workerId: "w",
+        now: () => clock,
+        handlers: {
+          "simulation.complete": {
+            execute: async () => {
+              throw Error("unclear");
+            },
+          },
+        },
+      }).runOnce();
+      const held = await effects.get(effectId);
+      expect(held?.status).toBe("unknown");
+      await runtime.cancel(run.id, { tenantId: "tenant-1", userId: "user-1" });
+      expect((await effects.get(effectId))?.status).toBe("unknown");
+      expect(
+        await effects.resolveUnknown({
+          effectId,
+          expectedAuthorizationId: held!.dispatch!.authorizationId,
+          status: "pending",
+          updatedAt: clock,
+          reconciliation: {
+            effectId,
+            tenantId: "tenant-1",
+            actorId: "reviewer",
+            source: "operator",
+            resolution: "confirmed_not_applied",
+            reconciliationId: "review",
+            evidenceReference: "case",
+            note: "verified",
+            createdAt: clock,
+          },
+        }),
+      ).toBe(true);
+      expect(await effects.claim("after-review", 1000, clock)).toBeUndefined();
+      expect((await effects.get(effectId))?.notApplied).toBe(true);
+      return;
+    }
     if (cancel) {
       await runtime.cancel(run.id, { tenantId: "tenant-1", userId: "user-1" });
       expect(await effects.claim("w", 1000, clock)).toBeUndefined();

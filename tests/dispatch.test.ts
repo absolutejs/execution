@@ -147,6 +147,35 @@ for (const type of ["memory", "postgres", "drizzle"]) {
         expect(await reviewCompensation(store, resolution)).toBe(true);
         expect(await compensate()).toBe(true);
         expect(undo).toBe(2);
+        await store.enqueue(record("stopped"));
+        await worker().runOnce();
+        const stopped = await store.get("stopped");
+        expect(stopped?.status).toBe("unknown");
+        await store.updateDispatch("stopped", (row) => ({
+          ...row,
+          cancelledAt: now,
+        }));
+        expect(
+          await store.resolveUnknown({
+            effectId: "stopped",
+            status: "pending",
+            updatedAt: now,
+            expectedAuthorizationId: stopped?.dispatch?.authorizationId,
+            reconciliation: {
+              ...review.reconciliation,
+              effectId: "stopped",
+              reconciliationId: "cancelled-review",
+              resolution: "confirmed_not_applied",
+            },
+          }),
+        ).toBe(true);
+        expect(
+          await store.claimEffect("stopped", "again", 10, now),
+        ).toBeUndefined();
+        expect(await store.get("stopped")).toMatchObject({
+          status: "dead_letter",
+          notApplied: true,
+        });
         await store.enqueue(record("late"));
         await store.claimEffect("late", "w", 10, now);
         expect(await store.succeed("late", "w", "sent", now + 10)).toBe(false);

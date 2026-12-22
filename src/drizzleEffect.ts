@@ -603,7 +603,10 @@ export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
           .limit(1);
         if (!row) return false;
         const base = effectRecord(row);
-        if (base.dispatch?.authorizationId !== expectedAuthorizationId)
+        if (
+          (status === "pending" && base.cancelledAt !== undefined) ||
+          base.dispatch?.authorizationId !== expectedAuthorizationId
+        )
           return false;
         const next: EffectRecord = {
           ...base,

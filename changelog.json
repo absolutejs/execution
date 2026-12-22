@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Preserve cancellation while a provider outcome is under review and prevent requeue after verified non-application",
+					"symbols": [
+						"createAgentRuntimeEffectExecutor"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.17.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "breaking",
 					"migration": {
 						"instruction": "Drain legacy work and reconcile open attempts. Use Runtime 0.4, durable stores, authorizeDispatch and reviewed recovery as described in README.",

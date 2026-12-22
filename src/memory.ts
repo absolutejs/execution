@@ -285,6 +285,7 @@ export const createMemoryEffectStore = (): EffectStore &
         const row = rows.get(effectId);
         if (
           !row ||
+          (status === "pending" && row.cancelledAt !== undefined) ||
           row.dispatch?.authorizationId !== expectedAuthorizationId ||
           row.tenantId !== reconciliation.tenantId ||
           row.status !== "unknown"

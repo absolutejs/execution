@@ -427,7 +427,7 @@ export const createPostgresEffectStore = ({
           SET status = $2,
               data = (data - 'dispatch' - 'error' - 'result') || $3::text::jsonb,
               updated_at = $4
-          WHERE effect_id = $1 AND tenant_id = $5 AND status = 'unknown' AND (data->'dispatch'->>'authorizationId') IS NOT DISTINCT FROM $13::text
+          WHERE effect_id = $1 AND tenant_id = $5 AND status = 'unknown' AND (data->'dispatch'->>'authorizationId') IS NOT DISTINCT FROM $13::text AND ($2 <> 'pending' OR data->>'cancelledAt' IS NULL)
           RETURNING effect_id
         ), reconciled AS (
           INSERT INTO ${ns}.effect_reconciliations

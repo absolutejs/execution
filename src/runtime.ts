@@ -124,14 +124,14 @@ export const createAgentRuntimeEffectExecutor = (options: {
         exact(current, input);
         if (
           current.cancelledAt !== undefined ||
-          !["pending", "failed", "leased"].includes(current.status)
+          !["pending", "failed", "leased", "unknown"].includes(current.status)
         )
           return current;
         return {
           ...current,
           cancelledAt: now(),
           updatedAt: now(),
-          ...(!current.dispatch
+          ...(!current.dispatch && current.status !== "unknown"
             ? {
                 status: "dead_letter" as const,
                 notApplied: true,

@@ -13,6 +13,11 @@ import {
   passesExecutionAdapterConformance,
 } from "@absolutejs/agent-conformance";
 import type { ExecutionSqlClient } from "./postgres";
+export {
+  effectAdapterQueryReconciliation,
+  effectAdapterWebhookCallbackPath,
+  effectAdapterWebhookReconciliation,
+} from "./setup";
 
 export type EffectAdapterDestination = {
   kind:
@@ -255,32 +260,6 @@ const validateReconciliation = (descriptor: EffectAdapterDescriptor) => {
       "Effect adapter webhook and query providers must be identical",
     );
 };
-
-export const effectAdapterQueryReconciliation = (
-  reconciliation: EffectAdapterReconciliation,
-) =>
-  reconciliation.mode === "query" || reconciliation.mode === "webhook-query"
-    ? reconciliation.query
-    : undefined;
-
-export const effectAdapterWebhookReconciliation = (
-  reconciliation: EffectAdapterReconciliation,
-) =>
-  reconciliation.mode === "webhook" || reconciliation.mode === "webhook-query"
-    ? reconciliation.webhook
-    : undefined;
-
-export const effectAdapterWebhookCallbackPath = (
-  reconciliation: Extract<
-    EffectAdapterReconciliation,
-    { webhook: EffectAdapterWebhookReconciliation }
-  >,
-  tenantId: string,
-) =>
-  reconciliation.webhook.callback.pathTemplate.replace(
-    "{tenantId}",
-    encodeURIComponent(tenantId),
-  );
 
 const validateDescriptor = (descriptor: EffectAdapterDescriptor) => {
   if (!descriptor.adapterId.trim() || !descriptor.version.trim())

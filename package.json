@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/execution",
-  "version": "0.18.1",
+  "version": "0.18.2",
   "description": "Crash-safe external effect execution for AI agents with a transactional outbox, queue integration, reconciliation, and compensation.",
   "type": "module",
   "license": "BUSL-1.1",
@@ -25,6 +25,10 @@
       "types": "./dist/health.d.ts",
       "import": "./dist/health.js"
     },
+    "./setup": {
+      "types": "./dist/setup.d.ts",
+      "import": "./dist/setup.js"
+    },
     "./manifest": {
       "types": "./dist/manifest.d.ts",
       "import": "./dist/manifest.js"
@@ -42,7 +46,7 @@
     "format": "prettier --write \"./**/*.{ts,json,md}\"",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "rm -rf dist && bun build src/index.ts src/health.ts src/manifest.ts --outdir dist --target=bun --external @absolutejs/billing --external @absolutejs/health --external @absolutejs/agent-conformance --external @absolutejs/agent-runtime --external @absolutejs/manifest --external typebox --external 'typebox/*' --external drizzle-orm --external 'drizzle-orm/*' && tsc -p tsconfig.build.json && absolute-manifest emit",
+    "build": "rm -rf dist && bun build src/index.ts src/health.ts src/manifest.ts src/setup.ts --outdir dist --target=bun --external @absolutejs/billing --external @absolutejs/health --external @absolutejs/agent-conformance --external @absolutejs/agent-runtime --external @absolutejs/manifest --external typebox --external 'typebox/*' --external drizzle-orm --external 'drizzle-orm/*' && tsc -p tsconfig.build.json && absolute-manifest emit",
     "check:package": "bun run format && bun run typecheck && bun run test && bun run build && absolute-changelog check",
     "prepublishOnly": "bun run check:package"
   },

@@ -605,23 +605,29 @@ export const createEffectAdapterRegistry = (options: {
     register: async (descriptor: EffectAdapterDescriptor) => {
       descriptor = structuredClone(descriptor);
       validateDescriptor(descriptor);
-      const existing = await options.store.get(descriptor.adapterId);
       const descriptorDigest = await effectAdapterDescriptorDigest(descriptor);
-      const changed = existing?.descriptorDigest !== descriptorDigest;
+      const existing = await options.store.get(descriptor.adapterId);
+      // Every host registers its adapters when it starts. Writing an unchanged
+      // one would move its revision under work that is being authorized.
+      if (existing?.descriptorDigest === descriptorDigest)
+        return descriptorDigest;
       const timestamp = Math.max(now(), (existing?.updatedAt ?? -1) + 1);
-      await options.store.save(
-        {
-          active: changed ? false : (existing?.active ?? false),
-          ...(!changed && existing?.certification
-            ? { certification: existing.certification }
-            : {}),
-          descriptor,
-          descriptorDigest,
-          registeredAt: existing?.registeredAt ?? timestamp,
-          updatedAt: timestamp,
-        },
-        existing?.updatedAt ?? null,
-      );
+      try {
+        await options.store.save(
+          {
+            active: false,
+            descriptor,
+            descriptorDigest,
+            registeredAt: existing?.registeredAt ?? timestamp,
+            updatedAt: timestamp,
+          },
+          existing?.updatedAt ?? null,
+        );
+      } catch (error) {
+        // Another host starting at the same time may have registered it first.
+        const current = await options.store.get(descriptor.adapterId);
+        if (current?.descriptorDigest !== descriptorDigest) throw error;
+      }
       return descriptorDigest;
     },
   };

@@ -308,3 +308,51 @@ test("verification cannot run past expiry", async () => {
   await r.register(value);
   await expect(r.certify(c)).rejects.toThrow();
 });
+
+describe("registering adapters at start", () => {
+  test("registering an unchanged adapter leaves its record alone", async () => {
+    const value = descriptor();
+    const store = createMemoryEffectAdapterRegistryStore();
+    const registry = createEffectAdapterRegistry({
+      now: () => Date.parse("2026-07-20T01:00:00.000Z"),
+      store,
+      verifyEvidence: async () => true,
+    });
+    await registry.register(value);
+    await registry.certify(await certificate(value));
+    await registry.activate(value.adapterId);
+    const before = await store.get(value.adapterId);
+    await registry.register(value);
+    expect(await store.get(value.adapterId)).toEqual(before!);
+  });
+
+  test("hosts starting together all register the same adapter", async () => {
+    const store = createMemoryEffectAdapterRegistryStore();
+    const start = (version?: string) =>
+      createEffectAdapterRegistry({
+        store,
+        verifyEvidence: async () => true,
+      }).register(descriptor(version));
+    const digests = await Promise.all([start(), start(), start()]);
+    expect(new Set(digests).size).toBe(1);
+    await Promise.all([start("1.1.0"), start("1.1.0")]);
+    expect((await store.get("simulation"))?.descriptor.version).toBe("1.1.0");
+
+    // A host that read the record before another one changed it.
+    const outdated = await store.get("simulation");
+    await start("1.2.0");
+    const late = (version: string) => {
+      let reads = 0;
+      return createEffectAdapterRegistry({
+        store: {
+          ...store,
+          get: async (id) => (reads++ ? store.get(id) : outdated),
+        },
+        verifyEvidence: async () => true,
+      }).register(descriptor(version));
+    };
+    await late("1.2.0");
+    await expect(late("1.3.0")).rejects.toThrow("Stale adapter revision");
+    expect((await store.get("simulation"))?.descriptor.version).toBe("1.2.0");
+  });
+});

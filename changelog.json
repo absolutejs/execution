@@ -5,6 +5,21 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Browser code can import the adapter setup helpers from @absolutejs/execution/setup; the main entry brings server-only code since 0.17.0",
+					"symbols": [
+						"effectAdapterQueryReconciliation",
+						"effectAdapterWebhookCallbackPath",
+						"effectAdapterWebhookReconciliation"
+					]
+				}
+			],
+			"date": "2026-12-27",
+			"version": "0.18.2"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Registering an unchanged adapter writes nothing, and hosts that start together and register the same adapter no longer fail with a stale revision",
 					"symbols": [

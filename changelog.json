@@ -6,6 +6,50 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Tables can live under a prefix in the connection's own schema, for an app that may not create schemas",
+					"symbols": [
+						"ExecutionTables"
+					]
+				},
+				{
+					"kind": "changed",
+					"summary": "Take { prefix } as well as a schema name; nothing changes for current callers",
+					"symbols": [
+						"createDrizzleEffectStore",
+						"createDrizzleEffectAdapterHealthStore",
+						"createDrizzleEffectAdapterInstallationStore",
+						"createDrizzleEffectAdapterRegistryStore",
+						"createDrizzleEffectEvidenceStore",
+						"createDrizzleEffectReconciliationLeaseStore",
+						"createDrizzleEffectReconciliationSchedulerStore",
+						"executionDrizzleSchema",
+						"createPostgresEffectEvidenceStore",
+						"effectEvidencePostgresSchemaSql",
+						"createPostgresEffectAdapterInstallationStore",
+						"effectAdapterInstallationsPostgresSchemaSql",
+						"effectAdapterPurposeBoundInstallationsPostgresSchemaSql",
+						"createPostgresEffectAdapterRegistryStore",
+						"effectAdapterRegistryPostgresSchemaSql",
+						"createPostgresEffectAdapterHealthStore",
+						"createPostgresEffectReconciliationLeaseStore",
+						"effectAdapterReconciliationPostgresSchemaSql",
+						"createPostgresEffectReconciliationSchedulerStore",
+						"effectReconciliationSchedulerPostgresSchemaSql",
+						"createPostgresEffectStore",
+						"effectRecoveryPostgresSchemaSql",
+						"executionPostgresSchemaSql",
+						"executionTenantInventoryPostgresSchemaSql",
+						"executionPostgresMigrations"
+					]
+				}
+			],
+			"date": "2026-12-28",
+			"version": "0.18.3"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Browser code can import the adapter setup helpers from @absolutejs/execution/setup; the main entry brings server-only code since 0.17.0",
 					"symbols": [
 						"effectAdapterQueryReconciliation",

@@ -1,3 +1,4 @@
+import { type ExecutionTables } from "./tables";
 import { checkRevision } from "./adapterRegistry";
 import {
   and,
@@ -136,7 +137,7 @@ export const createDrizzleEffectAdapterRegistryStore = <
   DB extends AnyPgDatabase,
 >(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectAdapterRegistryStore => {
   const { adapterRegistry } = executionDrizzleSchema(options.namespace);
   return {
@@ -196,7 +197,7 @@ export const createDrizzleEffectAdapterInstallationStore = <
   DB extends AnyPgDatabase,
 >(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectAdapterInstallationStore => {
   const { installations } = executionDrizzleSchema(options.namespace);
   return {
@@ -268,7 +269,7 @@ export const createDrizzleEffectAdapterInstallationStore = <
 
 export const createDrizzleEffectEvidenceStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectEvidenceStore => {
   const { evidence } = executionDrizzleSchema(options.namespace);
   return {
@@ -324,7 +325,7 @@ export const createDrizzleEffectEvidenceStore = <DB extends AnyPgDatabase>(
 
 export const createDrizzleEffectAdapterHealthStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectAdapterHealthStore => {
   const { health } = executionDrizzleSchema(options.namespace);
   return {
@@ -398,7 +399,7 @@ export const createDrizzleEffectReconciliationLeaseStore = <
   DB extends AnyPgDatabase,
 >(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectReconciliationLeaseStore => {
   const { querySchedule } = executionDrizzleSchema(options.namespace);
   return {
@@ -458,7 +459,7 @@ export const createDrizzleEffectReconciliationSchedulerStore = <
   DB extends AnyPgDatabase,
 >(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectReconciliationSchedulerStore => {
   const { scheduler } = executionDrizzleSchema(options.namespace);
   const one = async (

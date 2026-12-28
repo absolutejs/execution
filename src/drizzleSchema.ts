@@ -1,3 +1,4 @@
+import { tablesOf, type ExecutionTables } from "./tables";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -6,6 +7,7 @@ import {
   index,
   integer,
   pgSchema,
+  pgTable,
   primaryKey,
   text,
   uniqueIndex,
@@ -25,16 +27,14 @@ const portableJsonb = customType<{ data: unknown; driverData: unknown }>({
 });
 export const encodedJsonb = <Value>(value: Value) =>
   sql<Value>`${JSON.stringify(value)}::text::jsonb`;
-const namespaceOf = (value: string) => {
-  if (!/^[a-z_][a-z0-9_]*$/.test(value))
-    throw new Error("Execution namespace must be a simple identifier");
-  return value;
-};
 
-export const executionDrizzleSchema = (namespace = "execution") => {
-  const schema = pgSchema(namespaceOf(namespace));
-  const effects = schema.table(
-    "effects",
+export const executionDrizzleSchema = (
+  namespace: ExecutionTables = "execution",
+) => {
+  const { own, schema } = tablesOf(namespace);
+  const table = (schema ? pgSchema(schema).table : pgTable) as typeof pgTable;
+  const effects = table(
+    `${own}effects`,
     {
       action_id: text().notNull(),
       attempts: integer().notNull().default(0),
@@ -53,27 +53,27 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       updated_at: bigint({ mode: "number" }).notNull(),
     },
     (table) => [
-      uniqueIndex("effects_tenant_idempotency_idx").on(
+      uniqueIndex(`${own}effects_tenant_idempotency_idx`).on(
         table.tenant_id,
         table.idempotency_key,
       ),
-      index("effects_claim_idx").on(
+      index(`${own}effects_claim_idx`).on(
         table.status,
         table.available_at,
         table.lease_expires_at,
       ),
-      index("effects_tenant_inventory_idx").on(
+      index(`${own}effects_tenant_inventory_idx`).on(
         table.tenant_id,
         table.created_at.desc(),
       ),
-      index("effects_run_inventory_idx").on(
+      index(`${own}effects_run_inventory_idx`).on(
         table.run_id,
         table.created_at.desc(),
       ),
     ],
   );
-  const attempts = schema.table(
-    "effect_attempts",
+  const attempts = table(
+    `${own}effect_attempts`,
     {
       attempt_id: text().primaryKey(),
       effect_id: text()
@@ -88,11 +88,14 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       worker_id: text().notNull(),
     },
     (table) => [
-      index("effect_attempts_effect_idx").on(table.effect_id, table.started_at),
+      index(`${own}effect_attempts_effect_idx`).on(
+        table.effect_id,
+        table.started_at,
+      ),
     ],
   );
-  const outbox = schema.table(
-    "effect_outbox",
+  const outbox = table(
+    `${own}effect_outbox`,
     {
       attempts: integer().notNull().default(0),
       created_at: bigint({ mode: "number" }).notNull(),
@@ -104,14 +107,14 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       lease_owner: text(),
     },
     (table) => [
-      index("effect_outbox_claim_idx").on(
+      index(`${own}effect_outbox_claim_idx`).on(
         table.lease_expires_at,
         table.created_at,
       ),
     ],
   );
-  const reconciliations = schema.table(
-    "effect_reconciliations",
+  const reconciliations = table(
+    `${own}effect_reconciliations`,
     {
       actor_id: text().notNull(),
       created_at: bigint({ mode: "number" }).notNull(),
@@ -126,14 +129,14 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       tenant_id: text().notNull(),
     },
     (table) => [
-      index("effect_reconciliations_effect_idx").on(
+      index(`${own}effect_reconciliations_effect_idx`).on(
         table.effect_id,
         table.created_at,
       ),
     ],
   );
-  const evidence = schema.table(
-    "effect_evidence",
+  const evidence = table(
+    `${own}effect_evidence`,
     {
       delivery_id: text().notNull(),
       effect_id: text()
@@ -151,14 +154,14 @@ export const executionDrizzleSchema = (namespace = "execution") => {
     },
     (table) => [
       primaryKey({ columns: [table.provider, table.delivery_id] }),
-      index("effect_evidence_effect_idx").on(
+      index(`${own}effect_evidence_effect_idx`).on(
         table.effect_id,
         table.received_at.desc(),
       ),
     ],
   );
-  const adapterRegistry = schema.table(
-    "adapter_registry",
+  const adapterRegistry = table(
+    `${own}adapter_registry`,
     {
       active: boolean().notNull().default(false),
       adapter_id: text().primaryKey(),
@@ -170,11 +173,14 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       version: text().notNull(),
     },
     (table) => [
-      index("adapter_registry_active_idx").on(table.active, table.adapter_id),
+      index(`${own}adapter_registry_active_idx`).on(
+        table.active,
+        table.adapter_id,
+      ),
     ],
   );
-  const installations = schema.table(
-    "adapter_installations",
+  const installations = table(
+    `${own}adapter_installations`,
     {
       adapter_id: text().notNull(),
       adapter_version: text().notNull(),
@@ -189,18 +195,18 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       updated_at: bigint({ mode: "number" }).notNull(),
     },
     (table) => [
-      index("adapter_installations_tenant_idx").on(
+      index(`${own}adapter_installations_tenant_idx`).on(
         table.tenant_id,
         table.installation_id,
       ),
-      index("adapter_installations_enabled_idx").on(
+      index(`${own}adapter_installations_enabled_idx`).on(
         table.enabled,
         table.adapter_id,
       ),
     ],
   );
-  const health = schema.table(
-    "adapter_reconciliation_health",
+  const health = table(
+    `${own}adapter_reconciliation_health`,
     {
       adapter_id: text().notNull(),
       checked_at: bigint({ mode: "number" }).notNull(),
@@ -224,13 +230,13 @@ export const executionDrizzleSchema = (namespace = "execution") => {
           table.scope_id,
         ],
       }),
-      index("adapter_reconciliation_health_checked_idx").on(
+      index(`${own}adapter_reconciliation_health_checked_idx`).on(
         table.checked_at.desc(),
       ),
     ],
   );
-  const querySchedule = schema.table(
-    "effect_reconciliation_query_schedule",
+  const querySchedule = table(
+    `${own}effect_reconciliation_query_schedule`,
     {
       attempts: integer().notNull().default(0),
       effect_id: text()
@@ -243,14 +249,14 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       updated_at: bigint({ mode: "number" }).notNull(),
     },
     (table) => [
-      index("effect_reconciliation_query_due_idx").on(
+      index(`${own}effect_reconciliation_query_due_idx`).on(
         table.next_check_at,
         table.lease_expires_at,
       ),
     ],
   );
-  const scheduler = schema.table(
-    "effect_reconciliation_scheduler",
+  const scheduler = table(
+    `${own}effect_reconciliation_scheduler`,
     {
       enabled: boolean().notNull().default(false),
       interval_ms: bigint({ mode: "number" }).notNull(),
@@ -269,7 +275,7 @@ export const executionDrizzleSchema = (namespace = "execution") => {
       updated_at: bigint({ mode: "number" }).notNull(),
     },
     (table) => [
-      index("effect_reconciliation_scheduler_due_idx").on(
+      index(`${own}effect_reconciliation_scheduler_due_idx`).on(
         table.enabled,
         table.next_run_at,
         table.lease_expires_at,

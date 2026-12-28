@@ -1,3 +1,4 @@
+import { type ExecutionTables } from "./tables";
 import {
   effectAdapterInstallationsPostgresSchemaSql,
   effectAdapterPurposeBoundInstallationsPostgresSchemaSql,
@@ -28,7 +29,7 @@ export type ExecutionPostgresMigration = {
  * an earlier additive upgrade such as tenant inventory.
  */
 export const executionPostgresMigrations = (
-  namespace = "execution",
+  namespace: ExecutionTables = "execution",
 ): ExecutionPostgresMigration[] => [
   {
     id: "execution@0.2.0",

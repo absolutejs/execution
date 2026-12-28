@@ -1,3 +1,4 @@
+import { tablesOf, type ExecutionTables } from "./tables";
 export function checkRevision(next: number, expected: number | null) {
   if (
     !Number.isSafeInteger(next) ||
@@ -343,11 +344,10 @@ const parseRecord = (row: {
 });
 
 export const effectAdapterRegistryPostgresSchemaSql = (
-  namespace = "execution",
+  namespace: ExecutionTables = "execution",
 ) => {
-  if (!/^[a-z_][a-z0-9_]*$/.test(namespace))
-    throw new Error("Execution namespace must be a simple identifier");
-  return `CREATE TABLE IF NOT EXISTS ${namespace}.adapter_registry (
+  const { at, own } = tablesOf(namespace);
+  return `CREATE TABLE IF NOT EXISTS ${at}adapter_registry (
   adapter_id text PRIMARY KEY,
   version text NOT NULL,
   descriptor_digest text NOT NULL,
@@ -357,22 +357,20 @@ export const effectAdapterRegistryPostgresSchemaSql = (
   registered_at bigint NOT NULL,
   updated_at bigint NOT NULL
 );
-CREATE INDEX IF NOT EXISTS adapter_registry_active_idx ON ${namespace}.adapter_registry (active, adapter_id);`;
+CREATE INDEX IF NOT EXISTS ${own}adapter_registry_active_idx ON ${at}adapter_registry (active, adapter_id);`;
 };
 
 export const createPostgresEffectAdapterRegistryStore = (options: {
   client: ExecutionSqlClient;
-  namespace?: string;
+  namespace?: ExecutionTables;
 }): EffectAdapterRegistryStore => {
-  const namespace = options.namespace ?? "execution";
-  if (!/^[a-z_][a-z0-9_]*$/.test(namespace))
-    throw new Error("Execution namespace must be a simple identifier");
+  const { at } = tablesOf(options.namespace ?? "execution");
   const columns =
     "active, certification, descriptor, descriptor_digest, registered_at, updated_at";
   return {
     get: async (adapterId) => {
       const result = await options.client.query(
-        `SELECT ${columns} FROM ${namespace}.adapter_registry WHERE adapter_id = $1`,
+        `SELECT ${columns} FROM ${at}adapter_registry WHERE adapter_id = $1`,
         [adapterId],
       );
       const row = result.rows[0];
@@ -382,7 +380,7 @@ export const createPostgresEffectAdapterRegistryStore = (options: {
     },
     list: async () => {
       const result = await options.client.query(
-        `SELECT ${columns} FROM ${namespace}.adapter_registry ORDER BY adapter_id`,
+        `SELECT ${columns} FROM ${at}adapter_registry ORDER BY adapter_id`,
       );
       return result.rows.map((row) =>
         parseRecord(row as Parameters<typeof parseRecord>[0]),
@@ -391,9 +389,9 @@ export const createPostgresEffectAdapterRegistryStore = (options: {
     save: async (record, expected) => {
       checkRevision(record.updatedAt, expected);
       const saved = await options.client.query(
-        `INSERT INTO ${namespace}.adapter_registry
+        `INSERT INTO ${at}adapter_registry
           (adapter_id, version, descriptor_digest, descriptor, certification, active, registered_at, updated_at)
-         SELECT $1, $2, $3, $4::text::jsonb, $5::text::jsonb, $6, $7, $8 WHERE $9::bigint IS NULL OR EXISTS (SELECT 1 FROM ${namespace}.adapter_registry WHERE adapter_id=$1 AND updated_at=$9)
+         SELECT $1, $2, $3, $4::text::jsonb, $5::text::jsonb, $6, $7, $8 WHERE $9::bigint IS NULL OR EXISTS (SELECT 1 FROM ${at}adapter_registry WHERE adapter_id=$1 AND updated_at=$9)
          ON CONFLICT (adapter_id) DO UPDATE SET
           version = excluded.version,
           descriptor_digest = excluded.descriptor_digest,
@@ -401,7 +399,7 @@ export const createPostgresEffectAdapterRegistryStore = (options: {
           certification = excluded.certification,
           active = excluded.active,
           registered_at = excluded.registered_at,
-          updated_at = excluded.updated_at WHERE ${namespace}.adapter_registry.updated_at=$9 RETURNING adapter_id`,
+          updated_at = excluded.updated_at WHERE ${at}adapter_registry.updated_at=$9 RETURNING adapter_id`,
         [
           record.descriptor.adapterId,
           record.descriptor.version,

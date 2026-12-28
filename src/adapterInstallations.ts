@@ -1,3 +1,4 @@
+import { tablesOf, type ExecutionTables } from "./tables";
 import {
   checkRevision,
   effectAdapterDescriptorDigest,
@@ -101,7 +102,6 @@ type AdapterRegistry = {
   inventory: () => Promise<EffectAdapterRegistryPosture[]>;
 };
 
-const simpleIdentifier = (value: string) => /^[a-z_][a-z0-9_]*$/.test(value);
 const duplicates = (values: ReadonlyArray<string>) =>
   new Set(values).size !== values.length;
 const credentialKey = (input: { adapterAlias: string; destination: string }) =>
@@ -256,11 +256,10 @@ const parseInstallation = (row: {
 });
 
 export const effectAdapterInstallationsPostgresSchemaSql = (
-  namespace = "execution",
+  namespace: ExecutionTables = "execution",
 ) => {
-  if (!simpleIdentifier(namespace))
-    throw new Error("Execution namespace must be a simple identifier");
-  return `CREATE TABLE IF NOT EXISTS ${namespace}.adapter_installations (
+  const { at, own } = tablesOf(namespace);
+  return `CREATE TABLE IF NOT EXISTS ${at}adapter_installations (
   installation_id text PRIMARY KEY,
   tenant_id text NOT NULL,
   adapter_id text NOT NULL,
@@ -272,31 +271,28 @@ export const effectAdapterInstallationsPostgresSchemaSql = (
   updated_at bigint NOT NULL,
   UNIQUE (tenant_id, adapter_id)
 );
-CREATE INDEX IF NOT EXISTS adapter_installations_tenant_idx ON ${namespace}.adapter_installations (tenant_id, installation_id);
-CREATE INDEX IF NOT EXISTS adapter_installations_enabled_idx ON ${namespace}.adapter_installations (enabled, adapter_id);`;
+CREATE INDEX IF NOT EXISTS ${own}adapter_installations_tenant_idx ON ${at}adapter_installations (tenant_id, installation_id);
+CREATE INDEX IF NOT EXISTS ${own}adapter_installations_enabled_idx ON ${at}adapter_installations (enabled, adapter_id);`;
 };
 
 export const effectAdapterPurposeBoundInstallationsPostgresSchemaSql = (
-  namespace = "execution",
+  namespace: ExecutionTables = "execution",
 ) => {
-  if (!simpleIdentifier(namespace))
-    throw new Error("Execution namespace must be a simple identifier");
-  return `ALTER TABLE ${namespace}.adapter_installations DROP CONSTRAINT IF EXISTS adapter_installations_tenant_id_adapter_id_key;`;
+  const { at, own } = tablesOf(namespace);
+  return `ALTER TABLE ${at}adapter_installations DROP CONSTRAINT IF EXISTS ${own}adapter_installations_tenant_id_adapter_id_key;`;
 };
 
 export const createPostgresEffectAdapterInstallationStore = (options: {
   client: ExecutionSqlClient;
-  namespace?: string;
+  namespace?: ExecutionTables;
 }): EffectAdapterInstallationStore => {
-  const namespace = options.namespace ?? "execution";
-  if (!simpleIdentifier(namespace))
-    throw new Error("Execution namespace must be a simple identifier");
+  const { at } = tablesOf(options.namespace ?? "execution");
   const columns =
     "adapter_id, adapter_version, descriptor_digest, enabled, installation_id, installed_at, policy, tenant_id, updated_at";
   return {
     get: async (tenantId, installationId) => {
       const result = await options.client.query(
-        `SELECT ${columns} FROM ${namespace}.adapter_installations WHERE tenant_id = $1 AND installation_id = $2`,
+        `SELECT ${columns} FROM ${at}adapter_installations WHERE tenant_id = $1 AND installation_id = $2`,
         [tenantId, installationId],
       );
       const row = result.rows[0];
@@ -308,11 +304,11 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
       input = structuredClone(input);
       const result = input?.tenantId
         ? await options.client.query(
-            `SELECT ${columns} FROM ${namespace}.adapter_installations WHERE tenant_id = $1 ORDER BY adapter_id, installation_id`,
+            `SELECT ${columns} FROM ${at}adapter_installations WHERE tenant_id = $1 ORDER BY adapter_id, installation_id`,
             [input.tenantId],
           )
         : await options.client.query(
-            `SELECT ${columns} FROM ${namespace}.adapter_installations ORDER BY tenant_id, adapter_id, installation_id`,
+            `SELECT ${columns} FROM ${at}adapter_installations ORDER BY tenant_id, adapter_id, installation_id`,
           );
       return result.rows.map((row) =>
         parseInstallation(row as Parameters<typeof parseInstallation>[0]),
@@ -321,9 +317,9 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
     save: async (record, expected) => {
       checkRevision(record.updatedAt, expected);
       const result = await options.client.query(
-        `INSERT INTO ${namespace}.adapter_installations
+        `INSERT INTO ${at}adapter_installations
           (installation_id, tenant_id, adapter_id, adapter_version, descriptor_digest, policy, enabled, installed_at, updated_at)
-         SELECT $1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9 WHERE $10::bigint IS NULL OR EXISTS (SELECT 1 FROM ${namespace}.adapter_installations WHERE installation_id=$1 AND updated_at=$10)
+         SELECT $1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9 WHERE $10::bigint IS NULL OR EXISTS (SELECT 1 FROM ${at}adapter_installations WHERE installation_id=$1 AND updated_at=$10)
          ON CONFLICT (installation_id) DO UPDATE SET
           adapter_id = excluded.adapter_id,
           adapter_version = excluded.adapter_version,
@@ -332,7 +328,7 @@ export const createPostgresEffectAdapterInstallationStore = (options: {
           enabled = excluded.enabled,
           installed_at = excluded.installed_at,
           updated_at = excluded.updated_at
-         WHERE ${namespace}.adapter_installations.tenant_id = excluded.tenant_id AND ${namespace}.adapter_installations.updated_at=$10
+         WHERE ${at}adapter_installations.tenant_id = excluded.tenant_id AND ${at}adapter_installations.updated_at=$10
          RETURNING installation_id`,
         [
           record.installationId,

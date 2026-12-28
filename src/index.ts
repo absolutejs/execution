@@ -176,3 +176,4 @@ export {
   type VersionedStepCheckpoint,
   type CheckpointedStepsOptions,
 } from "./checkpointedSteps";
+export type { ExecutionTables } from "./tables";

@@ -284,3 +284,18 @@ Stop all 0.17 writers before switching. Back up the registry and installations f
 1. Rerun the full Execution profile with Conformance 0.17. Bind subject.name, version and descriptorDigest to the exact registered adapter. Record the original observation time, issuer, expiry and matching evidenceReference. Independently authenticate all claims and the report digest in verifyEvidence on every check. Reject unavailable evidence and check current revocation.
 2. Deactivate old registrations, certify, activate and enable reviewed installations. Store implementations must atomically compare the second save argument to updatedAt. Null means insert only. Use a strictly increasing safe integer revision even within a millisecond. On conflict reload and review. Never blindly retry.
 3. Pass createReputationGate from @absolutejs/agent-reputation 0.5 as the optional reputation callback on createEffectAdapterExecutionHandler. Assess the verified tenant, adapter ID, version, digest and effect. This gate can only deny. Use the same policy on every installed worker. Both sends and compensation reauthorize after credential resolution. Keep all policy and mandate checks read-only and safe to repeat. Provider lookups remain available during review.
+
+## Apps that may not create schemas
+
+On a shared database an app usually owns one schema and may not make more. Pass
+a prefix instead of a schema name, to the SQL and to every store:
+
+```ts
+const tables = { prefix: "execution" };
+
+executionPostgresMigrations(tables);
+// and `namespace: tables` when you create a store
+```
+
+The tables are then made in the connection's own schema, as `execution_…`. A prefix
+is at most 16 lowercase letters, digits and underscores.

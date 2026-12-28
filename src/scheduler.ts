@@ -1,3 +1,4 @@
+import { tablesOf, type ExecutionTables } from "./tables";
 import type { ExecutionSqlClient } from "./postgres";
 import { recordExecutionFailure, recordExecutionSuccess } from "./healthLog";
 
@@ -182,19 +183,11 @@ export const createMemoryEffectReconciliationSchedulerStore =
     };
   };
 
-const namespaceOf = (namespace: string) => {
-  if (!/^[a-z_][a-z0-9_]*$/.test(namespace))
-    throw new EffectReconciliationSchedulerError(
-      "Scheduler namespace must be a simple identifier",
-    );
-  return namespace;
-};
-
 export const effectReconciliationSchedulerPostgresSchemaSql = (
-  namespace = "execution",
+  namespace: ExecutionTables = "execution",
 ) => {
-  const ns = namespaceOf(namespace);
-  return `CREATE TABLE IF NOT EXISTS ${ns}.effect_reconciliation_scheduler (
+  const { at, own } = tablesOf(namespace);
+  return `CREATE TABLE IF NOT EXISTS ${at}effect_reconciliation_scheduler (
   scheduler_id text PRIMARY KEY,
   enabled boolean NOT NULL DEFAULT false,
   interval_ms bigint NOT NULL,
@@ -211,7 +204,7 @@ export const effectReconciliationSchedulerPostgresSchemaSql = (
   last_skipped integer,
   updated_at bigint NOT NULL
 );
-CREATE INDEX IF NOT EXISTS effect_reconciliation_scheduler_due_idx ON ${ns}.effect_reconciliation_scheduler (enabled, next_run_at, lease_expires_at);`;
+CREATE INDEX IF NOT EXISTS ${own}effect_reconciliation_scheduler_due_idx ON ${at}effect_reconciliation_scheduler (enabled, next_run_at, lease_expires_at);`;
 };
 
 type SchedulerRow = {
@@ -267,9 +260,9 @@ const fromRow = (row: SchedulerRow): EffectReconciliationSchedulerRecord => ({
 
 export const createPostgresEffectReconciliationSchedulerStore = (options: {
   client: ExecutionSqlClient;
-  namespace?: string;
+  namespace?: ExecutionTables;
 }): EffectReconciliationSchedulerStore => {
-  const ns = namespaceOf(options.namespace ?? "execution");
+  const { at } = tablesOf(options.namespace ?? "execution");
   const one = async (text: string, values: readonly unknown[]) => {
     const result = await options.client.query<SchedulerRow>(text, values);
     const row = result.rows[0];
@@ -282,7 +275,7 @@ export const createPostgresEffectReconciliationSchedulerStore = (options: {
   return {
     claim: async ({ leaseMs, now, owner, schedulerId }) => {
       const result = await options.client.query<{ scheduler_id: string }>(
-        `UPDATE ${ns}.effect_reconciliation_scheduler
+        `UPDATE ${at}effect_reconciliation_scheduler
          SET lease_owner = $2, lease_expires_at = $3, last_started_at = $4, updated_at = $4
          WHERE scheduler_id = $1 AND enabled = true AND next_run_at <= $4
            AND (lease_expires_at IS NULL OR lease_expires_at <= $4)
@@ -294,7 +287,7 @@ export const createPostgresEffectReconciliationSchedulerStore = (options: {
     complete: async ({ errorCode, now, owner, result, schedulerId }) => {
       const validated = result ? validateResult(result) : undefined;
       const completed = await options.client.query<{ scheduler_id: string }>(
-        `UPDATE ${ns}.effect_reconciliation_scheduler
+        `UPDATE ${at}effect_reconciliation_scheduler
          SET lease_owner = NULL, lease_expires_at = NULL,
              next_run_at = $3 + interval_ms, last_completed_at = $3,
              last_error_code = $4, last_scanned = $5, last_pending = $6,
@@ -318,14 +311,14 @@ export const createPostgresEffectReconciliationSchedulerStore = (options: {
     },
     configure: ({ enabled, intervalMs, now, schedulerId }) =>
       one(
-        `INSERT INTO ${ns}.effect_reconciliation_scheduler
+        `INSERT INTO ${at}effect_reconciliation_scheduler
           (scheduler_id, enabled, interval_ms, next_run_at, updated_at)
          VALUES ($1,$2,$3,$4,$4)
          ON CONFLICT (scheduler_id) DO UPDATE SET
           enabled = EXCLUDED.enabled, interval_ms = EXCLUDED.interval_ms,
           next_run_at = CASE
-            WHEN EXCLUDED.enabled AND NOT ${ns}.effect_reconciliation_scheduler.enabled THEN EXCLUDED.next_run_at
-            ELSE ${ns}.effect_reconciliation_scheduler.next_run_at
+            WHEN EXCLUDED.enabled AND NOT ${at}effect_reconciliation_scheduler.enabled THEN EXCLUDED.next_run_at
+            ELSE ${at}effect_reconciliation_scheduler.next_run_at
           END,
           updated_at = EXCLUDED.updated_at
          RETURNING ${schedulerColumns}`,
@@ -338,7 +331,7 @@ export const createPostgresEffectReconciliationSchedulerStore = (options: {
       ),
     initialize: ({ enabled, intervalMs, now, schedulerId }) =>
       one(
-        `INSERT INTO ${ns}.effect_reconciliation_scheduler
+        `INSERT INTO ${at}effect_reconciliation_scheduler
           (scheduler_id, enabled, interval_ms, next_run_at, updated_at)
          VALUES ($1,$2,$3,$4,$4)
          ON CONFLICT (scheduler_id) DO UPDATE SET scheduler_id = EXCLUDED.scheduler_id
@@ -352,7 +345,7 @@ export const createPostgresEffectReconciliationSchedulerStore = (options: {
       ),
     read: async (schedulerId) => {
       const result = await options.client.query<SchedulerRow>(
-        `SELECT ${schedulerColumns} FROM ${ns}.effect_reconciliation_scheduler WHERE scheduler_id = $1`,
+        `SELECT ${schedulerColumns} FROM ${at}effect_reconciliation_scheduler WHERE scheduler_id = $1`,
         [required(schedulerId, "schedulerId")],
       );
       const row = result.rows[0];

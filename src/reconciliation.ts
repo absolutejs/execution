@@ -1,3 +1,4 @@
+import { tablesOf, type ExecutionTables } from "./tables";
 import type {
   EffectAdapterInstallationRegistry,
   EffectAdapterInstallationAuthorization,
@@ -226,19 +227,11 @@ export const createMemoryEffectReconciliationLeaseStore =
     };
   };
 
-const namespaceOf = (namespace: string) => {
-  if (!/^[a-z_][a-z0-9_]*$/.test(namespace))
-    throw new EffectAdapterReconciliationError(
-      "Reconciliation namespace must be a simple identifier",
-    );
-  return namespace;
-};
-
 export const effectAdapterReconciliationPostgresSchemaSql = (
-  namespace = "execution",
+  namespace: ExecutionTables = "execution",
 ) => {
-  const ns = namespaceOf(namespace);
-  return `CREATE TABLE IF NOT EXISTS ${ns}.adapter_reconciliation_health (
+  const { at, own } = tablesOf(namespace);
+  return `CREATE TABLE IF NOT EXISTS ${at}adapter_reconciliation_health (
   adapter_id text NOT NULL,
   tenant_id text NOT NULL,
   provider text NOT NULL,
@@ -253,9 +246,9 @@ export const effectAdapterReconciliationPostgresSchemaSql = (
   checked_at bigint NOT NULL,
   PRIMARY KEY (adapter_id, tenant_id, signal, scope_id)
 );
-CREATE INDEX IF NOT EXISTS adapter_reconciliation_health_checked_idx ON ${ns}.adapter_reconciliation_health (checked_at DESC);
-CREATE TABLE IF NOT EXISTS ${ns}.effect_reconciliation_query_schedule (
-  effect_id text PRIMARY KEY REFERENCES ${ns}.effects(effect_id) ON DELETE CASCADE,
+CREATE INDEX IF NOT EXISTS ${own}adapter_reconciliation_health_checked_idx ON ${at}adapter_reconciliation_health (checked_at DESC);
+CREATE TABLE IF NOT EXISTS ${at}effect_reconciliation_query_schedule (
+  effect_id text PRIMARY KEY REFERENCES ${at}effects(effect_id) ON DELETE CASCADE,
   lease_owner text,
   lease_expires_at bigint,
   next_check_at bigint NOT NULL DEFAULT 0,
@@ -263,7 +256,7 @@ CREATE TABLE IF NOT EXISTS ${ns}.effect_reconciliation_query_schedule (
   last_error_code text,
   updated_at bigint NOT NULL
 );
-CREATE INDEX IF NOT EXISTS effect_reconciliation_query_due_idx ON ${ns}.effect_reconciliation_query_schedule (next_check_at, lease_expires_at);`;
+CREATE INDEX IF NOT EXISTS ${own}effect_reconciliation_query_due_idx ON ${at}effect_reconciliation_query_schedule (next_check_at, lease_expires_at);`;
 };
 
 type HealthRow = {
@@ -301,15 +294,15 @@ const healthFromRow = (row: HealthRow): EffectAdapterHealthRecord => ({
 
 export const createPostgresEffectAdapterHealthStore = (options: {
   client: ExecutionSqlClient;
-  namespace?: string;
+  namespace?: ExecutionTables;
 }): EffectAdapterHealthStore => {
-  const ns = namespaceOf(options.namespace ?? "execution");
+  const { at } = tablesOf(options.namespace ?? "execution");
   const columns =
     "adapter_id, tenant_id, provider, signal, scope_id, status, code, successes, failures, last_success_at, last_failure_at, checked_at";
   return {
     list: async ({ adapterId, limit, tenantId }) => {
       const result = await options.client.query<HealthRow>(
-        `SELECT ${columns} FROM ${ns}.adapter_reconciliation_health WHERE ($1::text IS NULL OR tenant_id = $1) AND ($2::text IS NULL OR adapter_id = $2) ORDER BY checked_at DESC LIMIT $3`,
+        `SELECT ${columns} FROM ${at}adapter_reconciliation_health WHERE ($1::text IS NULL OR tenant_id = $1) AND ($2::text IS NULL OR adapter_id = $2) ORDER BY checked_at DESC LIMIT $3`,
         [tenantId ?? null, adapterId ?? null, limit],
       );
       return result.rows.map(healthFromRow);
@@ -317,17 +310,17 @@ export const createPostgresEffectAdapterHealthStore = (options: {
     observe: async (observation) => {
       const success = observation.status === "healthy";
       const result = await options.client.query<HealthRow>(
-        `INSERT INTO ${ns}.adapter_reconciliation_health
+        `INSERT INTO ${at}adapter_reconciliation_health
           (adapter_id, tenant_id, provider, signal, scope_id, status, code, successes, failures, last_success_at, last_failure_at, checked_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (adapter_id, tenant_id, signal, scope_id) DO UPDATE SET
           provider = EXCLUDED.provider,
           status = EXCLUDED.status,
           code = EXCLUDED.code,
-          successes = ${ns}.adapter_reconciliation_health.successes + EXCLUDED.successes,
-          failures = ${ns}.adapter_reconciliation_health.failures + EXCLUDED.failures,
-          last_success_at = COALESCE(EXCLUDED.last_success_at, ${ns}.adapter_reconciliation_health.last_success_at),
-          last_failure_at = COALESCE(EXCLUDED.last_failure_at, ${ns}.adapter_reconciliation_health.last_failure_at),
+          successes = ${at}adapter_reconciliation_health.successes + EXCLUDED.successes,
+          failures = ${at}adapter_reconciliation_health.failures + EXCLUDED.failures,
+          last_success_at = COALESCE(EXCLUDED.last_success_at, ${at}adapter_reconciliation_health.last_success_at),
+          last_failure_at = COALESCE(EXCLUDED.last_failure_at, ${at}adapter_reconciliation_health.last_failure_at),
           checked_at = EXCLUDED.checked_at
          RETURNING ${columns}`,
         [
@@ -357,23 +350,23 @@ export const createPostgresEffectAdapterHealthStore = (options: {
 
 export const createPostgresEffectReconciliationLeaseStore = (options: {
   client: ExecutionSqlClient;
-  namespace?: string;
+  namespace?: ExecutionTables;
 }): EffectReconciliationLeaseStore => {
-  const ns = namespaceOf(options.namespace ?? "execution");
+  const { at } = tablesOf(options.namespace ?? "execution");
   return {
     claim: async ({ effectId, leaseMs, now, owner }) => {
       const result = await options.client.query<{ effect_id: string }>(
-        `INSERT INTO ${ns}.effect_reconciliation_query_schedule
+        `INSERT INTO ${at}effect_reconciliation_query_schedule
           (effect_id, lease_owner, lease_expires_at, next_check_at, attempts, updated_at)
          VALUES ($1,$2,$3,0,1,$4)
          ON CONFLICT (effect_id) DO UPDATE SET
           lease_owner = EXCLUDED.lease_owner,
           lease_expires_at = EXCLUDED.lease_expires_at,
-          attempts = ${ns}.effect_reconciliation_query_schedule.attempts + 1,
+          attempts = ${at}effect_reconciliation_query_schedule.attempts + 1,
           updated_at = EXCLUDED.updated_at
-         WHERE ${ns}.effect_reconciliation_query_schedule.next_check_at <= $4
-           AND (${ns}.effect_reconciliation_query_schedule.lease_expires_at IS NULL
-             OR ${ns}.effect_reconciliation_query_schedule.lease_expires_at <= $4)
+         WHERE ${at}effect_reconciliation_query_schedule.next_check_at <= $4
+           AND (${at}effect_reconciliation_query_schedule.lease_expires_at IS NULL
+             OR ${at}effect_reconciliation_query_schedule.lease_expires_at <= $4)
          RETURNING effect_id`,
         [effectId, owner, now + leaseMs, now],
       );
@@ -381,7 +374,7 @@ export const createPostgresEffectReconciliationLeaseStore = (options: {
     },
     complete: async ({ effectId, errorCode, nextCheckAt, now, owner }) => {
       const result = await options.client.query<{ effect_id: string }>(
-        `UPDATE ${ns}.effect_reconciliation_query_schedule
+        `UPDATE ${at}effect_reconciliation_query_schedule
          SET lease_owner = NULL, lease_expires_at = NULL, next_check_at = $3,
              last_error_code = $4, updated_at = $5
          WHERE effect_id = $1 AND lease_owner = $2

@@ -1,3 +1,4 @@
+import { type ExecutionTables } from "./tables";
 import { protectClaims } from "./dispatch";
 import {
   gt,
@@ -65,7 +66,7 @@ const reconciliationRecord = (
 
 export const createDrizzleEffectStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: ExecutionTables } = {},
 ): EffectStore & EffectRecoveryStore => {
   const { attempts, effects, outbox, reconciliations } = executionDrizzleSchema(
     options.namespace,

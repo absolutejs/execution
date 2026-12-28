@@ -1,3 +1,4 @@
+import { tablesOf, type ExecutionTables } from "./tables";
 import type { ExecutionSqlClient } from "./postgres";
 
 export type EffectEvidenceOutcome =
@@ -114,20 +115,14 @@ export const createMemoryEffectEvidenceStore = (): EffectEvidenceStore => {
   };
 };
 
-const namespaceOf = (namespace: string) => {
-  if (!/^[a-z_][a-z0-9_]*$/.test(namespace))
-    throw new EffectEvidenceError(
-      "Evidence namespace must be a simple identifier",
-    );
-  return namespace;
-};
-
-export const effectEvidencePostgresSchemaSql = (namespace = "execution") => {
-  const ns = namespaceOf(namespace);
-  return `CREATE TABLE IF NOT EXISTS ${ns}.effect_evidence (
+export const effectEvidencePostgresSchemaSql = (
+  namespace: ExecutionTables = "execution",
+) => {
+  const { at, own } = tablesOf(namespace);
+  return `CREATE TABLE IF NOT EXISTS ${at}effect_evidence (
   provider text NOT NULL,
   delivery_id text NOT NULL,
-  effect_id text NOT NULL REFERENCES ${ns}.effects(effect_id) ON DELETE CASCADE,
+  effect_id text NOT NULL REFERENCES ${at}effects(effect_id) ON DELETE CASCADE,
   tenant_id text NOT NULL,
   event_type text NOT NULL,
   outcome text NOT NULL,
@@ -138,7 +133,7 @@ export const effectEvidencePostgresSchemaSql = (namespace = "execution") => {
   received_at bigint NOT NULL,
   PRIMARY KEY (provider, delivery_id)
 );
-CREATE INDEX IF NOT EXISTS effect_evidence_effect_idx ON ${ns}.effect_evidence (effect_id, received_at DESC);`;
+CREATE INDEX IF NOT EXISTS ${own}effect_evidence_effect_idx ON ${at}effect_evidence (effect_id, received_at DESC);`;
 };
 
 type EvidenceRow = {
@@ -172,10 +167,10 @@ const fromRow = (row: EvidenceRow): EffectEvidenceRecord => ({
 
 export const createPostgresEffectEvidenceStore = (options: {
   client: ExecutionSqlClient;
-  namespace?: string;
+  namespace?: ExecutionTables;
 }): EffectEvidenceStore => {
-  const ns = namespaceOf(options.namespace ?? "execution");
-  const select = `SELECT provider, delivery_id, effect_id, tenant_id, event_type, outcome, evidence_reference, provider_resource_id, verifier, occurred_at, received_at FROM ${ns}.effect_evidence`;
+  const { at } = tablesOf(options.namespace ?? "execution");
+  const select = `SELECT provider, delivery_id, effect_id, tenant_id, event_type, outcome, evidence_reference, provider_resource_id, verifier, occurred_at, received_at FROM ${at}effect_evidence`;
   return {
     get: async (provider, deliveryId) => {
       const result = await options.client.query<EvidenceRow>(
@@ -193,7 +188,7 @@ export const createPostgresEffectEvidenceStore = (options: {
     },
     put: async (evidence) => {
       const result = await options.client.query<{ delivery_id: string }>(
-        `INSERT INTO ${ns}.effect_evidence (provider, delivery_id, effect_id, tenant_id, event_type, outcome, evidence_reference, provider_resource_id, verifier, occurred_at, received_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (provider, delivery_id) DO NOTHING RETURNING delivery_id`,
+        `INSERT INTO ${at}effect_evidence (provider, delivery_id, effect_id, tenant_id, event_type, outcome, evidence_reference, provider_resource_id, verifier, occurred_at, received_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (provider, delivery_id) DO NOTHING RETURNING delivery_id`,
         [
           evidence.provider,
           evidence.deliveryId,
